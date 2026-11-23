@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { fetchSettings, saveSettings } from "../api";
+import { connectMicrosoft, disconnectMicrosoft, getMicrosoftAccount } from "../msAuth";
 
 interface Props {
   open: boolean;
@@ -19,6 +20,8 @@ export default function SettingsPanel({ open, onClose }: Props) {
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [savingFolder, setSavingFolder] = useState(false);
   const [savingTimeout, setSavingTimeout] = useState(false);
+  const [msAccount, setMsAccount] = useState<string | null>(null);
+  const [msBusy, setMsBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -30,7 +33,38 @@ export default function SettingsPanel({ open, onClose }: Props) {
         setModelTimeout(s.model_timeout_seconds || 60);
       })
       .catch((err) => setError(err.message));
+    getMicrosoftAccount()
+      .then((acc) => setMsAccount(acc?.username || null))
+      .catch(() => setMsAccount(null));
   }, [open]);
+
+  async function handleConnectMicrosoft() {
+    setMsBusy(true);
+    setError(null);
+    try {
+      const account = await connectMicrosoft();
+      setMsAccount(account.username);
+      setStatus(`✅ Conectat la Microsoft ca ${account.username}.`);
+    } catch (err: any) {
+      setError(err.message || "Conectarea la Microsoft a eșuat.");
+    } finally {
+      setMsBusy(false);
+    }
+  }
+
+  async function handleDisconnectMicrosoft() {
+    setMsBusy(true);
+    setError(null);
+    try {
+      await disconnectMicrosoft();
+      setMsAccount(null);
+      setStatus("Contul Microsoft a fost deconectat.");
+    } catch (err: any) {
+      setError(err.message || "Deconectarea a eșuat.");
+    } finally {
+      setMsBusy(false);
+    }
+  }
 
   async function handleSaveKey() {
     if (!apiKeyInput.trim()) return;
@@ -182,6 +216,32 @@ export default function SettingsPanel({ open, onClose }: Props) {
               {savingFolder ? "Se salvează..." : "Salvează locul de salvare"}
             </button>
           </div>
+        </div>
+
+        <div className="field">
+          <label>Conturi conectate</label>
+          <p className="hint">
+            Conectează-ți contul Microsoft ca să trimiți prezentările direct în OneDrive, pentru
+            a le deschide și edita în PowerPoint Online.
+          </p>
+          <div className="button-row">
+            {msAccount ? (
+              <>
+                <span className="hint-ok inline-status">✅ Conectat ca {msAccount}</span>
+                <button className="button-secondary" onClick={handleDisconnectMicrosoft} disabled={msBusy}>
+                  Deconectează Microsoft
+                </button>
+              </>
+            ) : (
+              <button onClick={handleConnectMicrosoft} disabled={msBusy}>
+                {msBusy ? "Se conectează..." : "🔗 Conectează Microsoft 365"}
+              </button>
+            )}
+          </div>
+          <p className="hint">
+            Google Slides/Docs — nu e încă configurat (are nevoie de un Client ID OAuth din
+            Google Cloud Console).
+          </p>
         </div>
 
         <div className="field">

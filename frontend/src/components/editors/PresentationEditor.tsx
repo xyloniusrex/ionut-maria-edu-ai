@@ -1,6 +1,7 @@
 import { useState } from "react";
 
-import { Outline, Slide, saveEdit } from "../../api";
+import { downloadUrl, Outline, Slide, saveEdit } from "../../api";
+import { connectMicrosoft, getMicrosoftAccount, uploadToOneDrive } from "../../msAuth";
 import SavedBadge from "../SavedBadge";
 
 interface Props {
@@ -21,6 +22,9 @@ export default function PresentationEditor({ outline, savedPath, displayPath }: 
   const [display, setDisplay] = useState(displayPath);
   const [status, setStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [oneDriveStatus, setOneDriveStatus] = useState<string | null>(null);
+  const [oneDriveUrl, setOneDriveUrl] = useState<string | null>(null);
+  const [sendingOneDrive, setSendingOneDrive] = useState(false);
 
   function updateSlide(i: number, patch: Partial<Slide>) {
     setSlides((s) => s.map((slide, idx) => (idx === i ? { ...slide, ...patch } : slide)));
@@ -56,6 +60,30 @@ export default function PresentationEditor({ outline, savedPath, displayPath }: 
       setStatus(`⚠️ ${err.message}`);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSendToOneDrive() {
+    if (!path) return;
+    setSendingOneDrive(true);
+    setOneDriveStatus(null);
+    setOneDriveUrl(null);
+    try {
+      let account = await getMicrosoftAccount();
+      if (!account) {
+        account = await connectMicrosoft();
+      }
+      const fileRes = await fetch(downloadUrl(path));
+      if (!fileRes.ok) throw new Error("Nu am putut citi fișierul .pptx salvat.");
+      const blob = await fileRes.blob();
+      const filename = path.split("/").pop() || "prezentare.pptx";
+      const result = await uploadToOneDrive(filename, blob);
+      setOneDriveUrl(result.webUrl);
+      setOneDriveStatus("✅ Trimis în OneDrive.");
+    } catch (err: any) {
+      setOneDriveStatus(`⚠️ ${err.message || "Trimiterea către OneDrive a eșuat."}`);
+    } finally {
+      setSendingOneDrive(false);
     }
   }
 
@@ -104,7 +132,20 @@ export default function PresentationEditor({ outline, savedPath, displayPath }: 
         <button onClick={handleSave} disabled={saving || !path}>
           {saving ? "Se regenerează..." : "💾 Regenerează .pptx"}
         </button>
+        <button onClick={handleSendToOneDrive} disabled={sendingOneDrive || !path}>
+          {sendingOneDrive ? "Se trimite..." : "📤 Trimite în OneDrive (PowerPoint Online)"}
+        </button>
       </div>
+      {oneDriveStatus && (
+        <p className={oneDriveUrl ? "hint-ok" : "hint-error"}>
+          {oneDriveStatus}{" "}
+          {oneDriveUrl && (
+            <a href={oneDriveUrl} target="_blank" rel="noreferrer">
+              Deschide în PowerPoint Online →
+            </a>
+          )}
+        </p>
+      )}
       <SavedBadge savedPath={path} displayPath={display} status={status} />
     </div>
   );
