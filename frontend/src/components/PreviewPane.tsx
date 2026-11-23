@@ -1,29 +1,77 @@
-import { Quiz } from "../api";
+import { ContentType, GenerateResult } from "../api";
+import AnimationEditor from "./editors/AnimationEditor";
+import PresentationEditor from "./editors/PresentationEditor";
+import QuizEditor from "./editors/QuizEditor";
+import TextEditor from "./editors/TextEditor";
 
-export type PreviewResult =
-  | { kind: "text"; text: string }
-  | { kind: "quiz"; quiz: Quiz }
-  | { kind: "animation"; html: string }
-  | { kind: "presentation"; filename: string }
-  | null;
+export type Phase = "idle" | "connecting" | "generating" | "processing" | "done" | "error" | "aborted";
 
 interface Props {
-  result: PreviewResult;
-  loading: boolean;
+  phase: Phase;
+  streamingText: string;
+  thinkingText: string;
+  result: GenerateResult | null;
+  resultContentType: ContentType | null;
   error: string | null;
+  saveWarning: string | null;
+  savedPath: string | null;
+  displayPath: string | null;
+  onStop: () => void;
 }
 
-export default function PreviewPane({ result, loading, error }: Props) {
-  if (loading) {
+const PHASE_LABELS: Record<string, string> = {
+  connecting: "🔌 Se conectează la NVIDIA...",
+  generating: "✍️ Modelul generează conținutul...",
+  processing: "⚙️ Se procesează răspunsul...",
+};
+
+export default function PreviewPane({
+  phase,
+  streamingText,
+  thinkingText,
+  result,
+  resultContentType,
+  error,
+  saveWarning,
+  savedPath,
+  displayPath,
+  onStop,
+}: Props) {
+  const isActive = phase === "connecting" || phase === "generating" || phase === "processing";
+
+  if (isActive) {
     return (
-      <div className="preview preview-empty">
-        <div className="spinner" />
-        <p>Modelul generează conținutul... 🎨</p>
+      <div className="preview preview-active">
+        <div className="activity-bar">
+          <div className="spinner spinner-small" />
+          <span>{PHASE_LABELS[phase]}</span>
+          <button className="stop-btn" onClick={onStop}>
+            ⏹ Oprește
+          </button>
+        </div>
+        {streamingText && <pre className="streaming-text">{streamingText}</pre>}
+        {!streamingText && thinkingText && (
+          <div>
+            <p className="hint">💭 Modelul gândește (nu e răspunsul final):</p>
+            <pre className="streaming-text streaming-thinking">{thinkingText}</pre>
+          </div>
+        )}
+        {!streamingText && !thinkingText && (
+          <p className="hint">Se așteaptă primul răspuns de la model...</p>
+        )}
       </div>
     );
   }
 
-  if (error) {
+  if (phase === "aborted") {
+    return (
+      <div className="preview preview-empty">
+        <p className="hint-error">⏹ Generarea a fost oprită.</p>
+      </div>
+    );
+  }
+
+  if (phase === "error") {
     return (
       <div className="preview preview-empty">
         <p className="hint-error">⚠️ {error}</p>
@@ -31,7 +79,7 @@ export default function PreviewPane({ result, loading, error }: Props) {
     );
   }
 
-  if (!result) {
+  if (phase !== "done" || !result) {
     return (
       <div className="preview preview-empty">
         <p>Alege opțiunile din stânga și apasă „Generează” pentru a vedea rezultatul aici.</p>
@@ -39,60 +87,32 @@ export default function PreviewPane({ result, loading, error }: Props) {
     );
   }
 
-  if (result.kind === "text") {
-    return (
-      <div className="preview preview-text">
-        {result.text.split("\n").map((line, i) => (
-          <p key={i}>{line}</p>
-        ))}
-      </div>
-    );
-  }
+  return (
+    <div className="preview preview-done">
+      {saveWarning && <p className="hint-error">⚠️ {saveWarning}</p>}
 
-  if (result.kind === "quiz") {
-    return (
-      <div className="preview preview-quiz">
-        <h3>{result.quiz.title}</h3>
-        {result.quiz.questions.map((q, i) => (
-          <div className="quiz-question" key={i}>
-            <p className="quiz-q">
-              {i + 1}. {q.question}
-            </p>
-            <ul>
-              {q.options.map((opt, j) => (
-                <li key={j} className={j === q.correct_index ? "quiz-correct" : ""}>
-                  {opt}
-                  {j === q.correct_index && <span className="quiz-check"> ✓</span>}
-                </li>
-              ))}
-            </ul>
-            {q.explanation && <p className="quiz-explanation">💡 {q.explanation}</p>}
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (result.kind === "animation") {
-    return (
-      <div className="preview preview-animation">
-        <iframe
-          title="Animație educațională"
-          sandbox="allow-scripts"
-          srcDoc={result.html}
-          className="animation-frame"
+      {result.kind === "text" && (
+        <TextEditor
+          text={result.text}
+          contentType={resultContentType || "lectie"}
+          savedPath={savedPath}
+          displayPath={displayPath}
         />
-      </div>
-    );
-  }
-
-  if (result.kind === "presentation") {
-    return (
-      <div className="preview preview-empty">
-        <p>✅ Prezentarea „{result.filename}” a fost descărcată.</p>
-      </div>
-    );
-  }
-
-  return null;
+      )}
+      {result.kind === "quiz" && (
+        <QuizEditor quiz={result.quiz} savedPath={savedPath} displayPath={displayPath} />
+      )}
+      {result.kind === "animation" && (
+        <AnimationEditor
+          source={result.source}
+          gifDataUri={result.gif_data_uri}
+          savedPath={savedPath}
+          displayPath={displayPath}
+        />
+      )}
+      {result.kind === "presentation" && (
+        <PresentationEditor outline={result.outline} savedPath={savedPath} displayPath={displayPath} />
+      )}
+    </div>
+  );
 }

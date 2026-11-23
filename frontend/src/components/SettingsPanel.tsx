@@ -11,10 +11,14 @@ export default function SettingsPanel({ open, onClose }: Props) {
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [customPrompt, setCustomPrompt] = useState("");
+  const [saveSubfolder, setSaveSubfolder] = useState("");
+  const [modelTimeout, setModelTimeout] = useState(60);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState(false);
   const [savingPrompt, setSavingPrompt] = useState(false);
+  const [savingFolder, setSavingFolder] = useState(false);
+  const [savingTimeout, setSavingTimeout] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -22,6 +26,8 @@ export default function SettingsPanel({ open, onClose }: Props) {
       .then((s) => {
         setHasApiKey(s.has_api_key);
         setCustomPrompt(s.custom_system_prompt || "");
+        setSaveSubfolder(s.save_subfolder || "");
+        setModelTimeout(s.model_timeout_seconds || 60);
       })
       .catch((err) => setError(err.message));
   }, [open]);
@@ -66,6 +72,32 @@ export default function SettingsPanel({ open, onClose }: Props) {
       setError(err.message);
     } finally {
       setSavingPrompt(false);
+    }
+  }
+
+  async function handleSaveFolder() {
+    setSavingFolder(true);
+    setError(null);
+    try {
+      await saveSettings({ save_subfolder: saveSubfolder });
+      setStatus("✅ Locul de salvare a fost actualizat.");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingFolder(false);
+    }
+  }
+
+  async function handleSaveTimeout() {
+    setSavingTimeout(true);
+    setError(null);
+    try {
+      await saveSettings({ model_timeout_seconds: modelTimeout });
+      setStatus("✅ Timeout-ul a fost actualizat.");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingTimeout(false);
     }
   }
 
@@ -125,6 +157,50 @@ export default function SettingsPanel({ open, onClose }: Props) {
           <div className="button-row">
             <button onClick={handleSavePrompt} disabled={savingPrompt}>
               {savingPrompt ? "Se salvează..." : "Salvează promptul"}
+            </button>
+          </div>
+        </div>
+
+        <div className="field">
+          <label>Unde se salvează materialele generate</label>
+          <p className="hint">
+            Fiecare material generat este salvat automat pe <code>~/Desktop</code> (pe
+            computerul tău, nu doar în container). Aici poți alege un subfolder în interiorul
+            Desktop-ului — lasă gol pentru a salva direct în Desktop.
+          </p>
+          <input
+            type="text"
+            placeholder="ex: Materiale AI (opțional)"
+            value={saveSubfolder}
+            onChange={(e) => setSaveSubfolder(e.target.value)}
+          />
+          <p className="hint">
+            Se va salva în: <code>~/Desktop{saveSubfolder.trim() ? `/${saveSubfolder.trim()}` : ""}</code>
+          </p>
+          <div className="button-row">
+            <button onClick={handleSaveFolder} disabled={savingFolder}>
+              {savingFolder ? "Se salvează..." : "Salvează locul de salvare"}
+            </button>
+          </div>
+        </div>
+
+        <div className="field">
+          <label>Timeout model (secunde)</label>
+          <p className="hint">
+            Dacă modelul nu mai trimite niciun răspuns (nici măcar „gândire”) timp de atâtea
+            secunde, generarea este întreruptă automat. Modelele de raționament pot avea nevoie
+            de timp — nu seta o valoare prea mică.
+          </p>
+          <input
+            type="number"
+            min={10}
+            max={600}
+            value={modelTimeout}
+            onChange={(e) => setModelTimeout(Number(e.target.value) || 60)}
+          />
+          <div className="button-row">
+            <button onClick={handleSaveTimeout} disabled={savingTimeout}>
+              {savingTimeout ? "Se salvează..." : "Salvează timeout-ul"}
             </button>
           </div>
         </div>

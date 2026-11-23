@@ -102,14 +102,24 @@ def presentation_prompt(grade: int, subject: str, topic: str) -> str:
 
 def animation_prompt(grade: int, subject: str, topic: str) -> str:
     return (
-        "Creează o animație educațională simplă, în HTML, CSS și JavaScript "
-        f'(fără librării externe), care explică vizual "{topic}" (materia "{subject}") '
-        f"pentru un elev din {grade_label(grade)}. "
-        "Folosește SVG sau <canvas> cu requestAnimationFrame, culori vii, și "
-        "text scurt în limba română afișat pe ecran. Animația trebuie să fie "
-        "un fragment HTML complet, autonom, care poate fi pus direct într-un "
-        "<iframe sandbox>. Răspunde STRICT doar cu codul HTML (poate include "
-        "<style> și <script> inline), fără explicații, fără blocuri de cod "
-        "markdown (nu folosi ```), fără <script src=...> sau <link> către resurse "
-        "externe de pe internet."
+        "Scrie cod Python care generează o animație educațională scurtă, folosind "
+        f'DOAR matplotlib (și numpy/math dacă e nevoie), care explică vizual "{topic}" '
+        f'(materia "{subject}") pentru un elev din {grade_label(grade)}. '
+        "Cerințe stricte, obligatorii:\n"
+        '- Folosește matplotlib.animation.FuncAnimation și salvează rezultatul '
+        'EXACT în fișierul "output.gif" din directorul curent, cu '
+        '`ani.save("output.gif", writer="pillow", fps=10)` (sau fps similar).\n'
+        "- Maximum 60 de cadre și maximum 8 secunde de animație, pentru ca "
+        "generarea să fie rapidă.\n"
+        "- Forme simple (cercuri, linii, dreptunghiuri, text) cu culori vii, "
+        "potrivite copiilor, și text scurt AFIȘAT ÎN IMAGINE, în limba română.\n"
+        "- NU citește și NU scrie niciun alt fișier în afară de output.gif. "
+        "NU importă și NU folosește os, sys, subprocess, socket, requests, "
+        "urllib, ctypes sau orice modul de rețea/fișiere/procese. NU accesează "
+        "internetul. NU folosește input().\n"
+        "- Codul rulează într-un sandbox izolat, fără acces la rețea sau la alte "
+        "fișiere — orice tentativă de a ieși din aceste limite va face animația "
+        "să eșueze.\n"
+        "Răspunde STRICT doar cu codul Python complet, fără explicații, fără "
+        "blocuri de cod markdown (nu folosi ```)."
     )

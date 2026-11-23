@@ -2,8 +2,12 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends bash curl && \
+RUN apt-get update && apt-get install -y --no-install-recommends bash curl util-linux && \
     rm -rf /var/lib/apt/lists/*
+
+# Dedicated unprivileged user for running model-generated Python (animations)
+# in a throwaway sandbox — see app/services/python_sandbox.py.
+RUN useradd --create-home --shell /usr/sbin/nologin sandbox
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

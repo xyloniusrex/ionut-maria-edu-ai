@@ -7,12 +7,14 @@ export interface ModelInfo {
   good_for: string[];
 }
 
+export type ContentType = "lectie" | "poveste" | "quiz" | "prezentare" | "animatie";
+
 export interface GenerateRequest {
   model: string;
   grade: number;
   subject: string;
   topic: string;
-  content_type: "lectie" | "poveste" | "quiz" | "prezentare" | "animatie";
+  content_type: ContentType;
 }
 
 export interface QuizQuestion {
@@ -27,16 +29,48 @@ export interface Quiz {
   questions: QuizQuestion[];
 }
 
+export interface Slide {
+  heading: string;
+  bullets: string[];
+  notes?: string;
+}
+
+export interface Outline {
+  title: string;
+  subtitle?: string;
+  slides: Slide[];
+}
+
 export interface SettingsInfo {
   has_api_key: boolean;
   custom_system_prompt: string;
+  save_subfolder: string;
+  model_timeout_seconds: number;
 }
 
 export interface SettingsUpdate {
   api_key?: string;
   custom_system_prompt?: string;
   clear_api_key?: boolean;
+  save_subfolder?: string;
+  model_timeout_seconds?: number;
 }
+
+export type GenerateResult =
+  | { kind: "text"; text: string }
+  | { kind: "quiz"; quiz: Quiz }
+  | { kind: "animation"; source: string; gif_data_uri: string }
+  | { kind: "presentation"; outline: Outline };
+
+export type StreamEvent =
+  | { phase: "connecting" }
+  | { phase: "generating" }
+  | { phase: "thinking"; text: string }
+  | { phase: "delta"; text: string }
+  | { phase: "processing" }
+  | { phase: "save_error"; detail: string }
+  | { phase: "done"; result: GenerateResult; saved_path: string | null; display_path: string | null }
+  | { phase: "error"; detail: string };
 
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -57,48 +91,20 @@ export async function fetchModels(): Promise<{ models: ModelInfo[]; live_availab
   return handleJson(res);
 }
 
-export async function generateText(
-  req: GenerateRequest
-): Promise<{ text: string }> {
-  const res = await fetch(`${API_BASE}/api/generate/text`, {
+/** Streams a generation request as newline-delimited JSON events. Pass an
+ * AbortSignal (e.g. from an AbortController) to let the caller stop it. */
+export async function streamGenerate(
+  req: GenerateRequest,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/generate/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
+    signal,
   });
-  return handleJson(res);
-}
-
-export async function generateQuiz(
-  req: GenerateRequest
-): Promise<{ quiz: Quiz }> {
-  const res = await fetch(`${API_BASE}/api/generate/quiz`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-  });
-  return handleJson(res);
-}
-
-export async function generateAnimation(
-  req: GenerateRequest
-): Promise<{ html: string }> {
-  const res = await fetch(`${API_BASE}/api/generate/animation`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-  });
-  return handleJson(res);
-}
-
-export async function generatePresentation(
-  req: GenerateRequest
-): Promise<{ blob: Blob; filename: string }> {
-  const res = await fetch(`${API_BASE}/api/generate/presentation`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
-  });
-  if (!res.ok) {
+  if (!res.ok || !res.body) {
     let detail = res.statusText;
     try {
       const body = await res.json();
@@ -108,11 +114,50 @@ export async function generatePresentation(
     }
     throw new Error(detail);
   }
-  const disposition = res.headers.get("Content-Disposition") || "";
-  const match = disposition.match(/filename="(.+)"/);
-  const filename = match ? match[1] : "prezentare.pptx";
-  const blob = await res.blob();
-  return { blob, filename };
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newlineIndex: number;
+    while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newlineIndex).trim();
+      buffer = buffer.slice(newlineIndex + 1);
+      if (line) onEvent(JSON.parse(line));
+    }
+  }
+  if (buffer.trim()) onEvent(JSON.parse(buffer));
+}
+
+export interface SaveEditPayload {
+  path: string;
+  content_type: ContentType;
+  text?: string;
+  quiz?: Quiz;
+  outline?: Outline;
+  source?: string;
+}
+
+export async function saveEdit(
+  payload: SaveEditPayload
+): Promise<{ saved_path: string; display_path: string; source?: string; gif_data_uri?: string }> {
+  const res = await fetch(`${API_BASE}/api/save-edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson(res);
+}
+
+export function downloadUrl(path: string): string {
+  return `${API_BASE}/api/download?path=${encodeURIComponent(path)}`;
+}
+
+export function quizPlayerUrl(path: string): string {
+  return `${API_BASE}/api/quiz-player?path=${encodeURIComponent(path)}`;
 }
 
 export async function fetchSettings(): Promise<SettingsInfo> {

@@ -1,13 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import {
-  generateAnimation,
-  generatePresentation,
-  generateQuiz,
-  generateText,
-} from "./api";
+import { ContentType, GenerateResult, quizPlayerUrl, streamGenerate } from "./api";
 import ModelPicker from "./components/ModelPicker";
-import PreviewPane, { PreviewResult } from "./components/PreviewPane";
+import PreviewPane, { Phase } from "./components/PreviewPane";
 import SettingsPanel from "./components/SettingsPanel";
 import TerminalPanel from "./components/TerminalPanel";
 
@@ -19,7 +14,7 @@ const GRADES = [
   { value: 4, label: "Clasa a IV-a" },
 ];
 
-const CONTENT_TYPES: { value: string; label: string; emoji: string }[] = [
+const CONTENT_TYPES: { value: ContentType; label: string; emoji: string }[] = [
   { value: "lectie", label: "Lecție", emoji: "📘" },
   { value: "poveste", label: "Poveste", emoji: "📖" },
   { value: "quiz", label: "Quiz", emoji: "❓" },
@@ -43,53 +38,101 @@ export default function App() {
   const [grade, setGrade] = useState(1);
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const [topic, setTopic] = useState("");
-  const [contentType, setContentType] = useState("lectie");
+  const [contentType, setContentType] = useState<ContentType>("lectie");
 
-  const [result, setResult] = useState<PreviewResult>(null);
-  const [loading, setLoading] = useState(false);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [streamingText, setStreamingText] = useState("");
+  const [thinkingText, setThinkingText] = useState("");
+  const [result, setResult] = useState<GenerateResult | null>(null);
+  const [resultContentType, setResultContentType] = useState<ContentType | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saveWarning, setSaveWarning] = useState<string | null>(null);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
+  const [displayPath, setDisplayPath] = useState<string | null>(null);
+
   const [showTerminal, setShowTerminal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
+  const abortRef = useRef<AbortController | null>(null);
+
   const effectiveModel = customModel.trim() || model;
+  const loading = phase === "connecting" || phase === "generating" || phase === "processing";
+
+  function handleStop() {
+    abortRef.current?.abort();
+  }
 
   async function handleGenerate() {
     if (!topic.trim()) {
       setError("Scrie mai întâi un subiect, de exemplu „Adunarea până la 10”.");
+      setPhase("error");
       return;
     }
-    setLoading(true);
-    setError(null);
-    setResult(null);
 
-    const req = { model: effectiveModel, grade, subject, topic, content_type: contentType as any };
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const requestedType = contentType;
+    setPhase("connecting");
+    setStreamingText("");
+    setThinkingText("");
+    setResult(null);
+    setError(null);
+    setSaveWarning(null);
+    setSavedPath(null);
+    setDisplayPath(null);
+
+    const req = { model: effectiveModel, grade, subject, topic, content_type: requestedType };
 
     try {
-      if (contentType === "lectie" || contentType === "poveste") {
-        const res = await generateText(req);
-        setResult({ kind: "text", text: res.text });
-      } else if (contentType === "quiz") {
-        const res = await generateQuiz(req);
-        setResult({ kind: "quiz", quiz: res.quiz });
-      } else if (contentType === "animatie") {
-        const res = await generateAnimation(req);
-        setResult({ kind: "animation", html: res.html });
-      } else if (contentType === "prezentare") {
-        const { blob, filename } = await generatePresentation(req);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        setResult({ kind: "presentation", filename });
-      }
+      await streamGenerate(
+        req,
+        (event) => {
+          if (event.phase === "connecting") {
+            setPhase("connecting");
+          } else if (event.phase === "generating") {
+            setPhase("generating");
+          } else if (event.phase === "thinking") {
+            setPhase("generating");
+            setThinkingText((t) => t + event.text);
+          } else if (event.phase === "delta") {
+            setPhase("generating");
+            setStreamingText((t) => t + event.text);
+          } else if (event.phase === "processing") {
+            setPhase("processing");
+          } else if (event.phase === "save_error") {
+            setSaveWarning(event.detail);
+          } else if (event.phase === "done") {
+            setResult(event.result);
+            setResultContentType(requestedType);
+            setSavedPath(event.saved_path);
+            setDisplayPath(event.display_path);
+            setPhase("done");
+            if (requestedType === "quiz" && event.saved_path) {
+              // Best-effort auto-launch: by the time a multi-second stream
+              // finishes, the browser's "user activation" window from the
+              // original click has usually expired, so most browsers will
+              // silently block this — the explicit launch link in
+              // QuizEditor is the reliable path either way.
+              window.open(quizPlayerUrl(event.saved_path), "_blank");
+            }
+          } else if (event.phase === "error") {
+            setError(event.detail);
+            setPhase("error");
+          }
+        },
+        controller.signal
+      );
     } catch (err: any) {
-      setError(err.message || "Ceva nu a mers bine.");
+      if (err.name === "AbortError") {
+        setPhase("aborted");
+      } else {
+        setError(err.message || "Ceva nu a mers bine.");
+        setPhase("error");
+      }
     } finally {
-      setLoading(false);
+      abortRef.current = null;
     }
   }
 
@@ -182,7 +225,18 @@ export default function App() {
         </aside>
 
         <main className="main">
-          <PreviewPane result={result} loading={loading} error={error} />
+          <PreviewPane
+            phase={phase}
+            streamingText={streamingText}
+            thinkingText={thinkingText}
+            result={result}
+            resultContentType={resultContentType}
+            error={error}
+            saveWarning={saveWarning}
+            savedPath={savedPath}
+            displayPath={displayPath}
+            onStop={handleStop}
+          />
         </main>
       </div>
 
