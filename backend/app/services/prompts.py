@@ -24,6 +24,21 @@ def base_system_prompt(grade: int) -> str:
     )
 
 
+def with_custom_style(system_prompt: str, custom_system_prompt: str | None) -> str:
+    """Layer a teacher-provided style prompt on top of the safety/pedagogy
+    base prompt — never replace the base prompt, only extend it, so the
+    language/age-appropriateness/safety rules always still apply.
+    """
+    if not custom_system_prompt or not custom_system_prompt.strip():
+        return system_prompt
+    return (
+        f"{system_prompt}\n\n"
+        "Instrucțiuni suplimentare de stil, adăugate de profesor (respectă-le, "
+        "dar nu încălca regulile de mai sus):\n"
+        f"{custom_system_prompt.strip()}"
+    )
+
+
 def lesson_prompt(grade: int, subject: str, topic: str) -> str:
     return (
         f"Scrie o explicație scurtă (150-250 de cuvinte) pentru subiectul "

@@ -6,7 +6,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..nvidia_client import get_client
-from ..services import prompts
+from ..services import prompts, settings_store
 from ..services.animation_builder import sanitize_animation_html
 from ..services.catalog import DEFAULT_MODEL_ID
 from ..services.json_extract import extract_json
@@ -46,13 +46,18 @@ def _chat(model: str, system_prompt: str, user_prompt: str, temperature: float =
     return content
 
 
+def _system_prompt(grade: int) -> str:
+    base = prompts.base_system_prompt(grade)
+    return prompts.with_custom_style(base, settings_store.get_custom_system_prompt())
+
+
 @router.post("/api/generate/text")
 def generate_text(req: GenerateRequest):
     if req.content_type not in ("lectie", "poveste"):
         raise HTTPException(status_code=400, detail="Folosește content_type 'lectie' sau 'poveste'.")
 
     builder = prompts.lesson_prompt if req.content_type == "lectie" else prompts.story_prompt
-    system_prompt = prompts.base_system_prompt(req.grade)
+    system_prompt = _system_prompt(req.grade)
     user_prompt = builder(req.grade, req.subject, req.topic)
     text = _chat(req.model, system_prompt, user_prompt)
     return {"content_type": req.content_type, "text": text}
@@ -60,7 +65,7 @@ def generate_text(req: GenerateRequest):
 
 @router.post("/api/generate/quiz")
 def generate_quiz(req: GenerateRequest):
-    system_prompt = prompts.base_system_prompt(req.grade)
+    system_prompt = _system_prompt(req.grade)
     user_prompt = prompts.quiz_prompt(req.grade, req.subject, req.topic)
     raw = _chat(req.model, system_prompt, user_prompt, temperature=0.4)
     try:
@@ -72,7 +77,7 @@ def generate_quiz(req: GenerateRequest):
 
 @router.post("/api/generate/presentation")
 def generate_presentation(req: GenerateRequest):
-    system_prompt = prompts.base_system_prompt(req.grade)
+    system_prompt = _system_prompt(req.grade)
     user_prompt = prompts.presentation_prompt(req.grade, req.subject, req.topic)
     raw = _chat(req.model, system_prompt, user_prompt, temperature=0.5)
     try:
@@ -91,7 +96,7 @@ def generate_presentation(req: GenerateRequest):
 
 @router.post("/api/generate/animation")
 def generate_animation(req: GenerateRequest):
-    system_prompt = prompts.base_system_prompt(req.grade)
+    system_prompt = _system_prompt(req.grade)
     user_prompt = prompts.animation_prompt(req.grade, req.subject, req.topic)
     raw = _chat(req.model, system_prompt, user_prompt, temperature=0.7)
     html = sanitize_animation_html(raw)

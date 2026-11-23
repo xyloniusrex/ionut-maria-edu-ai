@@ -8,6 +8,7 @@ import {
 } from "./api";
 import ModelPicker from "./components/ModelPicker";
 import PreviewPane, { PreviewResult } from "./components/PreviewPane";
+import SettingsPanel from "./components/SettingsPanel";
 import TerminalPanel from "./components/TerminalPanel";
 
 const GRADES = [
@@ -38,6 +39,7 @@ const SUBJECTS = [
 
 export default function App() {
   const [model, setModel] = useState("");
+  const [customModel, setCustomModel] = useState("");
   const [grade, setGrade] = useState(1);
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const [topic, setTopic] = useState("");
@@ -47,6 +49,9 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+
+  const effectiveModel = customModel.trim() || model;
 
   async function handleGenerate() {
     if (!topic.trim()) {
@@ -57,7 +62,7 @@ export default function App() {
     setError(null);
     setResult(null);
 
-    const req = { model, grade, subject, topic, content_type: contentType as any };
+    const req = { model: effectiveModel, grade, subject, topic, content_type: contentType as any };
 
     try {
       if (contentType === "lectie" || contentType === "poveste") {
@@ -93,14 +98,32 @@ export default function App() {
       <header className="app-header">
         <h1>🌈 Asistent Educațional AI</h1>
         <p>Lecții, povești, quiz-uri, prezentări și animații pentru clasele 0-IV, create cu modele NVIDIA.</p>
-        <button className="terminal-toggle" onClick={() => setShowTerminal((v) => !v)}>
-          {showTerminal ? "Ascunde terminalul" : "🖥️ Terminal debug"}
-        </button>
+        <div className="header-actions">
+          <button className="header-btn" onClick={() => setShowSettings(true)}>
+            ⚙️ Setări
+          </button>
+          <button className="header-btn" onClick={() => setShowTerminal((v) => !v)}>
+            {showTerminal ? "Ascunde terminalul" : "🖥️ Terminal debug"}
+          </button>
+        </div>
       </header>
 
       <div className="app-body">
         <aside className="sidebar">
           <ModelPicker value={model} onChange={setModel} />
+
+          <div className="field">
+            <label>Sau introdu alt ID de model NVIDIA (avansat)</label>
+            <input
+              type="text"
+              placeholder="ex: deepseek-ai/deepseek-v4-flash"
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+            />
+            {customModel.trim() && (
+              <p className="hint">Se va folosi acest model în locul celui selectat mai sus.</p>
+            )}
+          </div>
 
           <div className="field">
             <label>Clasă</label>
@@ -164,6 +187,7 @@ export default function App() {
       </div>
 
       <TerminalPanel open={showTerminal} />
+      <SettingsPanel open={showSettings} onClose={() => setShowSettings(false)} />
     </div>
   );
 }

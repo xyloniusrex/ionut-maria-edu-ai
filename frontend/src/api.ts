@@ -27,6 +27,17 @@ export interface Quiz {
   questions: QuizQuestion[];
 }
 
+export interface SettingsInfo {
+  has_api_key: boolean;
+  custom_system_prompt: string;
+}
+
+export interface SettingsUpdate {
+  api_key?: string;
+  custom_system_prompt?: string;
+  clear_api_key?: boolean;
+}
+
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText;
@@ -102,6 +113,20 @@ export async function generatePresentation(
   const filename = match ? match[1] : "prezentare.pptx";
   const blob = await res.blob();
   return { blob, filename };
+}
+
+export async function fetchSettings(): Promise<SettingsInfo> {
+  const res = await fetch(`${API_BASE}/api/settings`);
+  return handleJson(res);
+}
+
+export async function saveSettings(update: SettingsUpdate): Promise<SettingsInfo> {
+  const res = await fetch(`${API_BASE}/api/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
+  return handleJson(res);
 }
 
 export function terminalWebSocketUrl(): string {

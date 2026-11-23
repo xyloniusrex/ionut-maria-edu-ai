@@ -3,13 +3,14 @@ services:
     build: ./backend
     container_name: edu-ai-backend
     ports:
-      - "8000:8000"
+      - "127.0.1.0:8000:8000"
     environment:
       - NVIDIA_API_KEY=${NVIDIA_API_KEY}
       - NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
       - CORS_ORIGINS=${CORS_ORIGINS:-*}
     volumes:
       - ./backend/app:/app/app
+      - ./backend/data:/app/data
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     restart: unless-stopped
 

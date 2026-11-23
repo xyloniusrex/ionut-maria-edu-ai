@@ -36,7 +36,24 @@ CURATED_MODELS = [
         "label": "Kimi K3.1 Pro — precis, bun la structuri (JSON)",
         "good_for": ["prezentare", "animatie", "quiz"],
     },
+    {
+        "id": "z-ai/glm-5.3-flash",
+        "label": "GLM 5.3 Flash — foarte rapid",
+        "good_for": ["quiz", "lectie"],
+    },
+    {
+        "id": "minimaxai/minimax-m3.1-flash",
+        "label": "MiniMax M3.1 Flash — rapid și creativ",
+        "good_for": ["poveste", "animatie"],
+    },
 ]
+
+# Note: DeepSeek has no model hosted on NVIDIA's integrate.api.nvidia.com
+# catalog as of writing (verified directly against GET /v1/models) — the two
+# "*-flash" entries above are the closest fast/modern equivalents actually
+# available through this API. The UI also offers a free-text model ID field
+# for anything not listed here (including a DeepSeek model, if NVIDIA adds
+# one later).
 
 # Catalog note: NVIDIA regularly retires and replaces hosted models. If a
 # model here starts returning HTTP 410 ("end of life"), check the current

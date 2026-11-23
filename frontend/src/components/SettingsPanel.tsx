@@ -1,0 +1,134 @@
+import { useEffect, useState } from "react";
+
+import { fetchSettings, saveSettings } from "../api";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+}
+
+export default function SettingsPanel({ open, onClose }: Props) {
+  const [hasApiKey, setHasApiKey] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [customPrompt, setCustomPrompt] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [savingKey, setSavingKey] = useState(false);
+  const [savingPrompt, setSavingPrompt] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    fetchSettings()
+      .then((s) => {
+        setHasApiKey(s.has_api_key);
+        setCustomPrompt(s.custom_system_prompt || "");
+      })
+      .catch((err) => setError(err.message));
+  }, [open]);
+
+  async function handleSaveKey() {
+    if (!apiKeyInput.trim()) return;
+    setSavingKey(true);
+    setError(null);
+    try {
+      const s = await saveSettings({ api_key: apiKeyInput.trim() });
+      setHasApiKey(s.has_api_key);
+      setApiKeyInput("");
+      setStatus("✅ Cheia API a fost salvată.");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingKey(false);
+    }
+  }
+
+  async function handleClearKey() {
+    setSavingKey(true);
+    setError(null);
+    try {
+      const s = await saveSettings({ clear_api_key: true });
+      setHasApiKey(s.has_api_key);
+      setStatus("🗑️ Cheia API a fost ștearsă.");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingKey(false);
+    }
+  }
+
+  async function handleSavePrompt() {
+    setSavingPrompt(true);
+    setError(null);
+    try {
+      await saveSettings({ custom_system_prompt: customPrompt });
+      setStatus("✅ Promptul personalizat a fost salvat.");
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingPrompt(false);
+    }
+  }
+
+  if (!open) return null;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>⚙️ Setări</h2>
+          <button className="modal-close" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+
+        {error && <p className="hint-error">⚠️ {error}</p>}
+        {status && <p className="hint-ok">{status}</p>}
+
+        <div className="field">
+          <label>Cheie API NVIDIA</label>
+          <p className="hint">
+            {hasApiKey
+              ? "O cheie este salvată pe server. Introduce una nouă pentru a o înlocui."
+              : "Nicio cheie salvată încă. Ia una gratuită de pe build.nvidia.com."}
+          </p>
+          <input
+            type="password"
+            placeholder={hasApiKey ? "•••••••• (cheie salvată)" : "nvapi-..."}
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+          />
+          <div className="button-row">
+            <button onClick={handleSaveKey} disabled={savingKey || !apiKeyInput.trim()}>
+              {savingKey ? "Se salvează..." : "Salvează cheia"}
+            </button>
+            {hasApiKey && (
+              <button className="button-secondary" onClick={handleClearKey} disabled={savingKey}>
+                Șterge cheia
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <label>Prompt personalizat (stil)</label>
+          <p className="hint">
+            Instrucțiuni suplimentare de stil, trimise modelului la fiecare generare — de
+            exemplu "folosește emoji și propoziții foarte scurte" sau "scrie în rime". Nu pot
+            anula regulile de siguranță de bază.
+          </p>
+          <textarea
+            rows={4}
+            placeholder="Ex: Scrie într-un ton jucăuș, cu multe emoji, și pune accent pe exemple cu animale."
+            value={customPrompt}
+            onChange={(e) => setCustomPrompt(e.target.value)}
+          />
+          <div className="button-row">
+            <button onClick={handleSavePrompt} disabled={savingPrompt}>
+              {savingPrompt ? "Se salvează..." : "Salvează promptul"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

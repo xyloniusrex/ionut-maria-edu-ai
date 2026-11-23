@@ -10,9 +10,10 @@ AI de pe [NVIDIA API Catalog](https://build.nvidia.com), materiale educaționale
 - **Prezentări PowerPoint** — fișier `.pptx` generat automat, cu design colorat
 - **Animații** — mini-animații HTML/SVG explicative, afișate direct în pagină
 
-Interfața permite alegerea modelului NVIDIA folosit (vezi `backend/app/services/catalog.py`)
-și include un **terminal de debug** (shell real, în browser) conectat direct
-la containerul backend.
+Interfața permite alegerea modelului NVIDIA folosit (vezi `backend/app/services/catalog.py`),
+are o secțiune **Setări** pentru a salva cheia API și un prompt de stil
+personalizat, și include un **terminal de debug** (shell real, în browser)
+conectat direct la containerul backend. Tema e întunecată (dark).
 
 ## Arhitectură
 
@@ -36,31 +37,38 @@ Două containere, orchestrate cu `docker-compose.yml`:
 
 1. Ia o cheie API gratuită de pe [build.nvidia.com](https://build.nvidia.com)
    (cont NVIDIA, apoi "Get API Key" la orice model).
-2. Copiază `.env.example` în `.env` și completează `NVIDIA_API_KEY`:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-3. Pornește totul:
+2. Pornește totul (nu e nevoie de `.env` — cheia se poate salva din interfață):
 
    ```bash
    docker compose up --build
    ```
 
-4. Deschide `http://localhost:5173` în browser.
+3. Deschide `http://localhost:5173` în browser, apasă „⚙️ Setări” și
+   salvează cheia API acolo.
+
+Alternativ, poți pune cheia în `.env` (`cp .env.example .env`, completează
+`NVIDIA_API_KEY`) — dacă nu există nimic salvat prin interfață, backend-ul
+foloseşte valoarea din `.env`. Cheia salvată din interfață are prioritate și
+e persistată în `backend/data/settings.json` (fișier local, ignorat de git,
+montat ca volum în container).
 
 Backend-ul rulează pe `:8000` (cu `--reload`, așa că editările din
 `backend/app` se reflectă live), frontend-ul pe `:5173` (hot reload Vite).
 
 ## Modele disponibile
 
-Lista curată din `backend/app/services/catalog.py` include Llama 3.1 (8B/70B),
-Nemotron 70B, Mixtral 8x22B, Gemma 2 27B și Qwen2.5 72B — toate accesibile
-prin același endpoint NVIDIA. `GET /api/models` încearcă și să afișeze ce
-modele sunt efectiv disponibile pentru cheia ta API (`live_available`).
-Poți adăuga oricând alt model NVIDIA în listă, atât timp cât respectă
-endpoint-ul compatibil OpenAI.
+Lista curată din `backend/app/services/catalog.py` conține modele verificate
+direct contra `GET /v1/models` al NVIDIA (Nemotron 3.5 Lightning/Bolt,
+Nemotron 3 Ultra, Mistral Large 4, Gemma 3 12B, Kimi K3.1 Pro, GLM 5.3 Flash,
+MiniMax M3.1 Flash). `GET /api/models` afișează și lista live efectiv
+disponibilă (`live_available`), ca să poți verifica rapid dacă un model a
+fost retras. Dacă vrei alt model (inclusiv unul care nu e încă în lista
+curată — de exemplu un DeepSeek, dacă NVIDIA îl va găzdui vreodată), poți
+introduce direct ID-ul lui în câmpul „Sau introdu alt ID de model NVIDIA” din
+interfață, fără să editezi codul.
+
+⚠️ NVIDIA retrage și înlocuiește frecvent modelele găzduite — dacă un model
+începe să dea `410 Gone`, verifică lista live și înlocuiește-l în catalog.
 
 ## Terminalul de debug
 
@@ -73,6 +81,13 @@ Butonul „🖥️ Terminal debug” din interfață deschide un shell real (bas
 
 ⚠️ Este un shell neîngrădit (nu e sandbox) — gândit strict pentru dezvoltare
 locală. Nu expune portul `8000` către internet fără autentificare în fața lui.
+
+## Prompt personalizat (stil)
+
+Din „⚙️ Setări” poți salva un prompt de stil (ex: „scrie cu multe emoji și
+fraze foarte scurte”, „folosește rime”). Acesta e adăugat la fiecare cerere
+**peste** prompt-ul de bază din `prompts.py` — nu îl înlocuiește, ca regulile
+de siguranță/limbaj/vârstă să se aplice mereu, indiferent de stil.
 
 ## Siguranța conținutului
 
