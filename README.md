@@ -8,12 +8,19 @@ AI de pe [NVIDIA API Catalog](https://build.nvidia.com), materiale educaționale
 - **Povești** — povești educative cu personaje simpatice
 - **Quiz-uri** — întrebări cu variante de răspuns, cu explicații
 - **Prezentări PowerPoint** — fișier `.pptx` generat automat, cu design colorat
-- **Animații** — mini-animații HTML/SVG explicative, afișate direct în pagină
+- **Animații** — animații scurte generate ca cod Python (matplotlib), rulate
+  într-un sandbox izolat și exportate ca `.gif`
 
 Interfața permite alegerea modelului NVIDIA folosit (vezi `backend/app/services/catalog.py`),
-are o secțiune **Setări** pentru a salva cheia API și un prompt de stil
-personalizat, și include un **terminal de debug** (shell real, în browser)
-conectat direct la containerul backend. Tema e întunecată (dark).
+are o secțiune **Setări** pentru a salva cheia API, un prompt de stil
+personalizat, un timeout pentru model și locul de salvare, și include un
+**terminal de debug** (shell real, în browser) conectat direct la containerul
+backend. Tema e întunecată (dark).
+
+Generarea se vede în timp real (streaming, cu buton de **⏹ Oprește**), orice
+material generat poate fi editat direct în pagină și re-salvat, se salvează
+automat pe `~/Desktop` al calculatorului tău, iar quiz-urile au un buton care
+lansează o pagină interactivă separată pentru elevi.
 
 ## Arhitectură
 
@@ -35,16 +42,28 @@ Două containere, orchestrate cu `docker-compose.yml`:
 
 ## Pornire rapidă
 
-1. Ia o cheie API gratuită de pe [build.nvidia.com](https://build.nvidia.com)
+1. Clonează repo-ul și intră în folder:
+
+   ```bash
+   git clone https://github.com/xyloniusrex/ionut-maria-edu-ai.git
+   cd ionut-maria-edu-ai
+   ```
+
+2. Ia o cheie API gratuită de pe [build.nvidia.com](https://build.nvidia.com)
    (cont NVIDIA, apoi "Get API Key" la orice model).
-2. Pornește totul (nu e nevoie de `.env` — cheia se poate salva din interfață):
+3. Pornește totul cu Docker (necesită Docker + Docker Compose; nu e nevoie de
+   `.env` — cheia se poate salva din interfață):
 
    ```bash
    docker compose up --build
    ```
 
-3. Deschide `http://localhost:5173` în browser, apasă „⚙️ Setări” și
+4. Deschide `http://localhost:5173` în browser, apasă „⚙️ Setări” și
    salvează cheia API acolo.
+
+Fișierele generate se salvează automat pe `~/Desktop` al calculatorului tău —
+`docker-compose.yml` montează acel folder în container ca să poată scrie
+direct acolo (vezi secțiunea „Siguranța conținutului” mai jos).
 
 Alternativ, poți pune cheia în `.env` (`cp .env.example .env`, completează
 `NVIDIA_API_KEY`) — dacă nu există nimic salvat prin interfață, backend-ul
@@ -94,10 +113,19 @@ de siguranță/limbaj/vârstă să se aplice mereu, indiferent de stil.
 - Toate prompturile (`backend/app/services/prompts.py`) instruiesc modelul să
   scrie exclusiv în română, cu vocabular simplu, ton cald, fără conținut
   violent sau înfricoșător, și exemple din viața de zi cu zi a copiilor.
-- Animațiile generate sunt redate într-un `<iframe sandbox="allow-scripts">`
-  (fără `allow-same-origin`), și HTML-ul e trecut printr-o curățare de bază
-  (`animation_builder.py`) care elimină `<script src=...>`, `<iframe>`,
-  `<link>` și handler-e `on*=` inline, înainte de a ajunge în pagină.
+- Animațiile sunt cod Python generat de model, executat în
+  `backend/app/services/python_sandbox.py`: un utilizator Linux fără
+  privilegii, limite dure de CPU/memorie/procese/mărime fișier (`prlimit`),
+  o listă neagră la nivel de AST pentru importuri/funcții periculoase
+  (`os`, `subprocess`, `socket`, `requests`, `eval`, `open`, ...), și un
+  folder temporar șters după fiecare rulare, indiferent de rezultat. **Nu e**
+  izolare la nivel de VM (gVisor/Firecracker) — accesul la rețea nu e blocat
+  la nivel de kernel, doar căile standard către el sunt interzise la nivel de
+  cod. Suficient pentru uz local, personal; nu expune acest backend pe
+  internet.
+- Fișierele generate se salvează pe `~/Desktop` real (montat ca
+  `/host-desktop` în container) — vezi `backend/app/services/storage.py`
+  pentru limitele de cale (nu se poate scrie în afara acelui folder).
 - Tot conținutul e generat de AI — recomandăm ca un adult să revadă rezultatul
   înainte de a-l folosi cu copiii.
 
