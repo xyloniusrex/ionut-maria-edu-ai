@@ -7,6 +7,11 @@ in whatever the account actually has access to at /v1/models.
 
 CURATED_MODELS = [
     {
+        "id": "moonshotai/kimi-k3.1-pro",
+        "label": "Kimi K3.1 Pro — precis, bun la structuri (JSON)",
+        "good_for": ["prezentare", "animatie", "quiz"],
+    },
+    {
         "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "label": "Nemotron 3.5 Lightning — echilibrat și rapid",
         "good_for": ["lectie", "poveste", "quiz", "prezentare"],
@@ -30,11 +35,6 @@ CURATED_MODELS = [
         "id": "google/gemma-3-12b-it",
         "label": "Gemma 3 12B — simplu și clar pentru copii mici",
         "good_for": ["lectie", "quiz"],
-    },
-    {
-        "id": "moonshotai/kimi-k3.1-pro",
-        "label": "Kimi K3.1 Pro — precis, bun la structuri (JSON)",
-        "good_for": ["prezentare", "animatie", "quiz"],
     },
     {
         "id": "z-ai/glm-5.3-flash",
