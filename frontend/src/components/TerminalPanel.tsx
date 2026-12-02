@@ -68,7 +68,7 @@ export default function TerminalPanel({ open }: Props) {
 
   return (
     <div className="terminal-panel">
-      <div className="terminal-header">🖥️ Terminal de debug (shell în containerul backend)</div>
+      <div className="terminal-header">Terminal de debug (shell în containerul backend)</div>
       <div className="terminal-body" ref={containerRef} />
     </div>
   );

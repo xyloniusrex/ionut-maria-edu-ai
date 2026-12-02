@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { saveEdit } from "../../api";
-import SavedBadge from "../SavedBadge";
+import ExportActions from "../ExportActions";
 
 interface Props {
   source: string;
@@ -28,9 +28,9 @@ export default function AnimationEditor({ source, gifDataUri, savedPath, display
       setDisplay(res.display_path);
       if (res.source !== undefined) setCode(res.source);
       if (res.gif_data_uri) setGif(res.gif_data_uri);
-      setStatus("✅ Animația a fost regenerată în sandbox și salvată.");
+      setStatus("Animația a fost regenerată în sandbox și salvată.");
     } catch (err: any) {
-      setStatus(`⚠️ ${err.message}`);
+      setStatus(err.message);
     } finally {
       setRunning(false);
     }
@@ -53,7 +53,7 @@ export default function AnimationEditor({ source, gifDataUri, savedPath, display
           />
           <div className="button-row">
             <button onClick={handleRegenerate} disabled={running || !path}>
-              {running ? "⏳ Se rulează în sandbox..." : "🔄 Regenerează animația"}
+              {running ? "Se rulează în sandbox..." : "Regenerează animația"}
             </button>
           </div>
         </div>
@@ -68,7 +68,7 @@ export default function AnimationEditor({ source, gifDataUri, savedPath, display
           </div>
         </div>
       </div>
-      <SavedBadge savedPath={path} displayPath={display} status={status} />
+      <ExportActions artifact={{ path, displayPath: display, kind: "animation" }} status={status} />
     </div>
   );
 }

@@ -15,14 +15,6 @@ from typing import Optional
 
 DESKTOP_ROOT = Path("/host-desktop").resolve()
 
-EXTENSIONS = {
-    "lectie": "md",
-    "poveste": "md",
-    "quiz": "json",
-    "prezentare": "pptx",
-    "animatie": "gif",
-}
-
 
 def _slugify(text: str, max_len: int = 40) -> str:
     text = text.strip().lower()
@@ -66,15 +58,27 @@ def ensure_within_root(path: Path) -> Path:
     return resolved
 
 
-def save_file(subfolder: Optional[str], topic: str, content_type: str, data: bytes) -> Path:
+def save_file(subfolder: Optional[str], topic: str, skill_id: str, extension: str, data: bytes) -> Path:
     directory = resolve_save_dir(subfolder)
-    ext = EXTENSIONS.get(content_type, "txt")
     timestamp = time.strftime("%Y%m%d-%H%M%S")
-    filename = f"{_slugify(topic)}_{content_type}_{timestamp}.{ext}"
+    filename = f"{_slugify(topic)}_{skill_id}_{timestamp}.{extension}"
     path = directory / filename
     path.write_bytes(data)
     relax_perms(path)
     return path
+
+
+def skill_id_from_filename(filename: str) -> Optional[str]:
+    """Best-effort recovery of the skill id encoded in a filename produced
+    by `save_file` (`<slug>_<skill_id>_<timestamp>.<ext>`) — used when a
+    plugin is run on an already-saved file and needs to know what produced
+    it. Returns None if the name doesn't match that shape (e.g. a file a
+    teacher renamed by hand)."""
+    stem = Path(filename).stem
+    parts = stem.rsplit("_", 2)
+    if len(parts) != 3:
+        return None
+    return parts[1]
 
 
 def relax_perms(path: Path) -> None:

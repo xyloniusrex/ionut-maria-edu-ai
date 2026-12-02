@@ -1,8 +1,18 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ContentType, GenerateResult, quizPlayerUrl, streamGenerate } from "./api";
+import {
+  ContentType,
+  fetchSkills,
+  GenerateResult,
+  HarnessApiError,
+  HarnessErrorInfo,
+  PluginRunResult,
+  quizPlayerUrl,
+  SkillInfo,
+  streamGenerate,
+} from "./api";
 import ModelPicker from "./components/ModelPicker";
-import PreviewPane, { Phase } from "./components/PreviewPane";
+import PreviewPane, { DisplayError, Phase } from "./components/PreviewPane";
 import SettingsPanel from "./components/SettingsPanel";
 import TerminalPanel from "./components/TerminalPanel";
 
@@ -12,14 +22,6 @@ const GRADES = [
   { value: 2, label: "Clasa a II-a" },
   { value: 3, label: "Clasa a III-a" },
   { value: 4, label: "Clasa a IV-a" },
-];
-
-const CONTENT_TYPES: { value: ContentType; label: string; emoji: string }[] = [
-  { value: "lectie", label: "Lecție", emoji: "📘" },
-  { value: "poveste", label: "Poveste", emoji: "📖" },
-  { value: "quiz", label: "Quiz", emoji: "❓" },
-  { value: "prezentare", label: "Prezentare PPT", emoji: "📊" },
-  { value: "animatie", label: "Animație", emoji: "🎬" },
 ];
 
 const SUBJECTS = [
@@ -32,28 +34,48 @@ const SUBJECTS = [
   "Muzică și mișcare",
 ];
 
+function errorFromCatch(err: any): DisplayError {
+  if (err instanceof HarnessApiError) return err.info;
+  return { what: err?.message || "Ceva nu a mers bine." };
+}
+
+function errorFromEvent(event: { code: string } & HarnessErrorInfo): DisplayError {
+  return { code: event.code, what: event.what, why: event.why, how: event.how, detail: event.detail };
+}
+
 export default function App() {
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [model, setModel] = useState("");
   const [customModel, setCustomModel] = useState("");
   const [grade, setGrade] = useState(1);
   const [subject, setSubject] = useState(SUBJECTS[0]);
   const [topic, setTopic] = useState("");
-  const [contentType, setContentType] = useState<ContentType>("lectie");
+  const [contentType, setContentType] = useState<ContentType>("");
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [streamingText, setStreamingText] = useState("");
   const [thinkingText, setThinkingText] = useState("");
   const [result, setResult] = useState<GenerateResult | null>(null);
   const [resultContentType, setResultContentType] = useState<ContentType | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saveWarning, setSaveWarning] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayError | null>(null);
+  const [saveWarning, setSaveWarning] = useState<DisplayError | null>(null);
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [displayPath, setDisplayPath] = useState<string | null>(null);
+  const [pluginResults, setPluginResults] = useState<(PluginRunResult & { plugin_id: string })[]>([]);
 
   const [showTerminal, setShowTerminal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    fetchSkills()
+      .then((list) => {
+        setSkills(list);
+        if (list.length > 0) setContentType((ct) => ct || list[0].id);
+      })
+      .catch(() => setSkills([]));
+  }, []);
 
   const effectiveModel = customModel.trim() || model;
   const loading = phase === "connecting" || phase === "generating" || phase === "processing";
@@ -64,7 +86,7 @@ export default function App() {
 
   async function handleGenerate() {
     if (!topic.trim()) {
-      setError("Scrie mai întâi un subiect, de exemplu „Adunarea până la 10”.");
+      setError({ what: "Scrie mai întâi un subiect, de exemplu „Adunarea până la 10”." });
       setPhase("error");
       return;
     }
@@ -82,6 +104,7 @@ export default function App() {
     setSaveWarning(null);
     setSavedPath(null);
     setDisplayPath(null);
+    setPluginResults([]);
 
     const req = { model: effectiveModel, grade, subject, topic, content_type: requestedType };
 
@@ -102,7 +125,19 @@ export default function App() {
           } else if (event.phase === "processing") {
             setPhase("processing");
           } else if (event.phase === "save_error") {
-            setSaveWarning(event.detail);
+            setSaveWarning(errorFromEvent(event));
+          } else if (event.phase === "plugin_result") {
+            setPluginResults((results) => [
+              ...results,
+              {
+                plugin_id: event.plugin_id,
+                label: event.label,
+                ok: event.ok,
+                url: event.url,
+                detail: event.detail,
+                code: event.code,
+              },
+            ]);
           } else if (event.phase === "done") {
             setResult(event.result);
             setResultContentType(requestedType);
@@ -118,7 +153,7 @@ export default function App() {
               window.open(quizPlayerUrl(event.saved_path), "_blank");
             }
           } else if (event.phase === "error") {
-            setError(event.detail);
+            setError(errorFromEvent(event));
             setPhase("error");
           }
         },
@@ -128,7 +163,7 @@ export default function App() {
       if (err.name === "AbortError") {
         setPhase("aborted");
       } else {
-        setError(err.message || "Ceva nu a mers bine.");
+        setError(errorFromCatch(err));
         setPhase("error");
       }
     } finally {
@@ -139,14 +174,14 @@ export default function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>🌈 Asistent Educațional AI</h1>
+        <h1>Asistent Educațional AI</h1>
         <p>Lecții, povești, quiz-uri, prezentări și animații pentru clasele 0-IV, create cu modele NVIDIA.</p>
         <div className="header-actions">
           <button className="header-btn" onClick={() => setShowSettings(true)}>
-            ⚙️ Setări
+            Setări
           </button>
           <button className="header-btn" onClick={() => setShowTerminal((v) => !v)}>
-            {showTerminal ? "Ascunde terminalul" : "🖥️ Terminal debug"}
+            {showTerminal ? "Ascunde terminalul" : "Terminal debug"}
           </button>
         </div>
       </header>
@@ -170,17 +205,13 @@ export default function App() {
 
           <div className="field">
             <label>Clasă</label>
-            <div className="pill-group">
+            <select value={grade} onChange={(e) => setGrade(Number(e.target.value))}>
               {GRADES.map((g) => (
-                <button
-                  key={g.value}
-                  className={"pill" + (grade === g.value ? " pill-active" : "")}
-                  onClick={() => setGrade(g.value)}
-                >
+                <option key={g.value} value={g.value}>
                   {g.label}
-                </button>
+                </option>
               ))}
-            </div>
+            </select>
           </div>
 
           <div className="field">
@@ -196,17 +227,16 @@ export default function App() {
 
           <div className="field">
             <label>Tip de conținut</label>
-            <div className="pill-group">
-              {CONTENT_TYPES.map((c) => (
-                <button
-                  key={c.value}
-                  className={"pill" + (contentType === c.value ? " pill-active" : "")}
-                  onClick={() => setContentType(c.value)}
-                >
-                  {c.emoji} {c.label}
-                </button>
+            <select value={contentType} onChange={(e) => setContentType(e.target.value)}>
+              {skills.map((s) => (
+                <option key={s.id} value={s.id} title={s.description}>
+                  {s.label} ({s.id})
+                </option>
               ))}
-            </div>
+            </select>
+            {contentType && (
+              <p className="hint">{skills.find((s) => s.id === contentType)?.description}</p>
+            )}
           </div>
 
           <div className="field">
@@ -220,7 +250,7 @@ export default function App() {
           </div>
 
           <button className="generate-btn" onClick={handleGenerate} disabled={loading}>
-            {loading ? "Se generează..." : "✨ Generează"}
+            {loading ? "Se generează..." : "Generează"}
           </button>
         </aside>
 
@@ -235,6 +265,7 @@ export default function App() {
             saveWarning={saveWarning}
             savedPath={savedPath}
             displayPath={displayPath}
+            pluginResults={pluginResults}
             onStop={handleStop}
           />
         </main>

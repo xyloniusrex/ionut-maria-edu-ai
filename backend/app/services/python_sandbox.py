@@ -1,9 +1,12 @@
-"""Runs model-generated Python (matplotlib animations) in a throwaway,
-resource-limited sandbox and returns the resulting GIF bytes.
+"""Runs deterministically-generated Python (matplotlib) in a throwaway,
+resource-limited sandbox and returns the resulting file's bytes — animated
+GIFs for the `animatie` skill, static PNGs for `prezentare`'s per-slide
+diagrams.
 
-Threat model: the input is LLM-generated code attempting a narrow, specific
-creative task (draw a short animation), not a human deliberately crafting an
-exploit — but it is still untrusted code, so this applies several
+Threat model: the input is generated code attempting a narrow, specific
+drawing task, not a human deliberately crafting an exploit — but it is
+still untrusted code (even when a template produced it deterministically,
+the data filling that template came from a model), so this applies several
 independent, layered mitigations:
 
   - an AST denylist rejecting imports/builtins with no legitimate use here
@@ -38,6 +41,13 @@ MAX_SOURCE_LEN = 20_000
 TIME_LIMIT_SECONDS = 25
 MEMORY_LIMIT_BYTES = 1536 * 1024 * 1024
 MAX_OUTPUT_BYTES = 15 * 1024 * 1024
+
+# Diagrams are static images, not animations, so their sandbox run is
+# shorter and smaller by nature — still generous relative to what a single
+# matplotlib savefig() actually needs.
+IMAGE_OUTPUT_FILENAME = "output.png"
+IMAGE_TIME_LIMIT_SECONDS = 15
+IMAGE_MAX_OUTPUT_BYTES = 5 * 1024 * 1024
 
 _DISALLOWED_MODULES = {
     "os", "sys", "subprocess", "socket", "shutil", "requests", "urllib",
@@ -81,24 +91,25 @@ def _check_ast(source: str) -> None:
             raise SandboxError(f"Funcție interzisă în sandbox: „{node.id}”.")
 
 
-def run_animation_code(source: str) -> bytes:
-    """Executes `source` in the sandbox; returns the produced GIF's bytes.
-    The sandbox directory is always removed afterwards ("kill the sandbox"),
-    whether the run succeeded, failed, or timed out."""
+def _run_in_sandbox(source: str, output_filename: str, time_limit: int, max_output_bytes: int) -> bytes:
+    """Executes `source` in the sandbox; returns the bytes of whatever it
+    wrote to `output_filename` in its working directory. The sandbox
+    directory is always removed afterwards ("kill the sandbox"), whether
+    the run succeeded, failed, or timed out."""
     source = strip_code_fences(source)
     if not source.strip():
-        raise SandboxError("Modelul nu a generat niciun cod Python.")
+        raise SandboxError("Nu a fost generat niciun cod Python.")
     if len(source) > MAX_SOURCE_LEN:
         raise SandboxError("Codul generat este prea lung.")
     _check_ast(source)
 
-    workdir = Path(tempfile.mkdtemp(prefix="anim-sandbox-"))
+    workdir = Path(tempfile.mkdtemp(prefix="sandbox-"))
     script_path = workdir / "script.py"
-    output_path = workdir / OUTPUT_FILENAME
+    output_path = workdir / output_filename
     try:
         script_path.write_text(source, encoding="utf-8")
         # workdir is owned by root (created by this process); the sandbox
-        # user still needs to read the script and write the GIF into it.
+        # user still needs to read the script and write the output into it.
         workdir.chmod(0o777)
         script_path.chmod(0o644)
 
@@ -112,14 +123,14 @@ def run_animation_code(source: str) -> bytes:
         # threads as processes for this rlimit) — numpy's BLAS backend
         # spawns one per core by default, which alone can approach a tight
         # nproc limit before the script does anything. Forcing single
-        # threaded math libs avoids that false failure; these animations
-        # are far too small to need parallel linear algebra anyway.
+        # threaded math libs avoids that false failure; these scripts are
+        # far too small to need parallel linear algebra anyway.
         inner = (
             f"cd {shlex.quote(str(workdir))} && "
             f"MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 "
             f"prlimit "
-            f"--cpu={TIME_LIMIT_SECONDS} --as={MEMORY_LIMIT_BYTES} --nproc=48 "
-            f"--core=0 --fsize={MAX_OUTPUT_BYTES} -- "
+            f"--cpu={time_limit} --as={MEMORY_LIMIT_BYTES} --nproc=48 "
+            f"--core=0 --fsize={max_output_bytes} -- "
             f"python3 {shlex.quote(str(script_path))}"
         )
         try:
@@ -127,7 +138,7 @@ def run_animation_code(source: str) -> bytes:
                 ["su", "-s", "/bin/sh", "sandbox", "-c", inner],
                 cwd=workdir,
                 env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
-                timeout=TIME_LIMIT_SECONDS + 10,
+                timeout=time_limit + 10,
                 capture_output=True,
             )
         except subprocess.TimeoutExpired as exc:
@@ -138,17 +149,33 @@ def run_animation_code(source: str) -> bytes:
             raise SandboxError(f"Codul generat a eșuat la execuție:\n{stderr}")
 
         if not output_path.exists():
-            raise SandboxError(f"Codul nu a produs fișierul așteptat ({OUTPUT_FILENAME}).")
+            raise SandboxError(f"Codul nu a produs fișierul așteptat ({output_filename}).")
 
         data = output_path.read_bytes()
         if not data:
-            raise SandboxError("Fișierul GIF produs este gol.")
-        if len(data) > MAX_OUTPUT_BYTES:
-            raise SandboxError("Animația generată este prea mare.")
+            raise SandboxError("Fișierul produs este gol.")
+        if len(data) > max_output_bytes:
+            raise SandboxError("Fișierul generat este prea mare.")
         return data
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def run_animation_code(source: str) -> bytes:
+    """Executes `source` in the sandbox; returns the produced GIF's bytes."""
+    return _run_in_sandbox(source, OUTPUT_FILENAME, TIME_LIMIT_SECONDS, MAX_OUTPUT_BYTES)
+
+
+def run_image_code(source: str) -> bytes:
+    """Executes `source` in the sandbox; returns the produced PNG's bytes —
+    same isolation as `run_animation_code`, shorter time/size limits since
+    a static diagram is far cheaper to render than an animation."""
+    return _run_in_sandbox(source, IMAGE_OUTPUT_FILENAME, IMAGE_TIME_LIMIT_SECONDS, IMAGE_MAX_OUTPUT_BYTES)
+
+
 def gif_data_uri(data: bytes) -> str:
     return "data:image/gif;base64," + base64.b64encode(data).decode("ascii")
+
+
+def png_data_uri(data: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")

@@ -3,57 +3,145 @@
 The IDs match NVIDIA's OpenAI-compatible endpoint (integrate.api.nvidia.com).
 Users can pick any of these from the UI; the backend will also try to merge
 in whatever the account actually has access to at /v1/models.
+
+Free-tier reality as of this writing (verified via NVIDIA's developer
+forum, not assumed): build.nvidia.com is no longer credit-based — it's
+unpublished per-model rate limits (commonly ~40 req/min, ~10k req/day,
+shown in the account UI, not documented per model). No signup payment
+method is required.
+
+Two independent flags, both set from empirical probes against THIS
+account's key, never from NVIDIA's model-card claims:
+
+  - `responsive`: the model answers at all. A model that goes dark here
+    does NOT return a clean 4xx — it keeps the connection open and sends
+    nothing, which the UI can only surface as E_IDLE_TIMEOUT once the
+    idle timeout expires. That reads to a teacher as "the app can't reach
+    NVIDIA," so a non-responsive model must never be recommended or sit
+    first in the picker.
+  - `supports_tools`: a forced `tool_choice` with a real tool schema
+    actually came back as a tool call.
+
+Both flags drift in BOTH directions and need periodic re-verification —
+measured, not assumed. The 2026-12-02 re-probe of all nine entries found
+three of them had flipped since the previous pass:
+
+  - `minimaxai/minimax-m3.1-flash` was recorded as responsive AND
+    tool-capable, and was recommended for `poveste`/`animatie`. It now
+    hangs silently. A teacher picking the model the app itself suggested
+    therefore got a dead generation and no usable error.
+  - `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` and
+    `stepfun-ai/step-5-preview` were recorded as failing/untested for
+    tool calls. Both now return forced tool calls correctly.
+  - `mistralai/mistral-large-4-1t-a52b` was grouped with the models that
+    returned nothing at all. It now answers in ~5s and tool-calls fine.
+
+So: treat `supports_tools: False` as "untested or failed," not
+"incapable," and re-run the probe before trusting either flag (see
+`.claude/skills/add-content-skill/SKILL.md` for a skill that uses a tool
+schema).
 """
 
+# Responsive models first: the picker auto-selects the first entry, so a
+# non-responsive model must never lead this list.
 CURATED_MODELS = [
-    {
-        "id": "moonshotai/kimi-k3.1-pro",
-        "label": "Kimi K3.1 Pro — precis, bun la structuri (JSON)",
-        "good_for": ["prezentare", "animatie", "quiz"],
-    },
+    # Verified responsive AND tool-calling capable (forced tool_choice,
+    # streamed, checked directly — see the module docstring). The first
+    # three have held across both probe passes; the last three were
+    # measured as tool-capable on 2026-12-02, having previously been
+    # recorded as failing or untested.
     {
         "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "label": "Nemotron 3.5 Lightning — echilibrat și rapid",
-        "good_for": ["lectie", "poveste", "quiz", "prezentare"],
+        "good_for": ["lectie", "poveste", "quiz", "prezentare", "animatie"],
+        "supports_tools": True,
+        "responsive": True,
     },
     {
         "id": "nvidia/nemotron-3.5-bolt-e4b",
         "label": "Nemotron 3.5 Bolt — foarte rapid, idei scurte",
         "good_for": ["quiz"],
+        "supports_tools": True,
+        "responsive": True,
     },
     {
         "id": "nvidia/nemotron-3-ultra-550b-a55b",
         "label": "Nemotron 3 Ultra — explicații detaliate, pedagogice",
         "good_for": ["lectie", "prezentare"],
+        "supports_tools": True,
+        "responsive": True,
+    },
+    # `good_for` stays empty for these three: tool-calling and
+    # responsiveness were measured, but how good their Romanian
+    # primary-school content actually is was not, and `good_for` is a
+    # pedagogical recommendation — not something to infer from a
+    # liveness probe.
+    {
+        "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "label": "Nemotron 3 Nano Omni — mic, multilingv",
+        "good_for": [],
+        "supports_tools": True,
+        "responsive": True,
+    },
+    {
+        "id": "stepfun-ai/step-5-preview",
+        "label": "Step 5 Preview — alternativă, cu function calling",
+        "good_for": [],
+        "supports_tools": True,
+        "responsive": True,
     },
     {
         "id": "mistralai/mistral-large-4-1t-a52b",
         "label": "Mistral Large 4 — creativ, bun la povești",
-        "good_for": ["poveste", "animatie"],
+        "good_for": [],
+        "supports_tools": True,
+        "responsive": True,
+    },
+    # Everything below returns no response at all (connection kept open,
+    # no error, no data — not even a 4xx) against this key, instead of the
+    # clean "model not found for account" a plain entitlement gap normally
+    # gives. Kept selectable, since an account with different entitlements
+    # may have no trouble with them, but flagged `responsive: False` so
+    # the picker sorts them last and labels them — a model that hangs
+    # instead of erroring is exactly what leaves the UI on "generating..."
+    # until the idle timeout (Setări → Timeout model) gives up with
+    # E_IDLE_TIMEOUT, which is indistinguishable from "NVIDIA is down"
+    # unless the UI says otherwise.
+    {
+        "id": "minimaxai/minimax-m3.1-flash",
+        "label": "MiniMax M3.1 Flash — rapid și creativ",
+        "good_for": [],
+        "supports_tools": False,
+        "responsive": False,
     },
     {
-        "id": "google/gemma-3-12b-it",
-        "label": "Gemma 3 12B — simplu și clar pentru copii mici",
-        "good_for": ["lectie", "quiz"],
+        "id": "moonshotai/kimi-k3.1-pro",
+        "label": "Kimi K3.1 Pro — precis, bun la structuri (JSON)",
+        "good_for": [],
+        "supports_tools": False,
+        "responsive": False,
     },
     {
         "id": "z-ai/glm-5.3-flash",
         "label": "GLM 5.3 Flash — foarte rapid",
-        "good_for": ["quiz", "lectie"],
-    },
-    {
-        "id": "minimaxai/minimax-m3.1-flash",
-        "label": "MiniMax M3.1 Flash — rapid și creativ",
-        "good_for": ["poveste", "animatie"],
+        "good_for": [],
+        "supports_tools": False,
+        "responsive": False,
     },
 ]
 
-# Note: DeepSeek has no model hosted on NVIDIA's integrate.api.nvidia.com
-# catalog as of writing (verified directly against GET /v1/models) — the two
-# "*-flash" entries above are the closest fast/modern equivalents actually
-# available through this API. The UI also offers a free-text model ID field
-# for anything not listed here (including a DeepSeek model, if NVIDIA adds
-# one later).
+# google/gemma-3-12b-it (and the smaller gemma-3-4b-it, tested as a
+# candidate replacement) are both confirmed HTTP 404 "not found for
+# account" as of this writing — the whole Gemma family simply isn't
+# entitled on this key, not just that one model size. Removed rather than
+# swapped, since there's no Gemma variant currently confirmed working here.
+
+# Note: openai/gpt-oss-20b and deepseek-ai/deepseek-v4.1-flash were
+# considered (both appear on third-party "free NVIDIA models" trackers)
+# but are not present at all in this account's live GET /v1/models — adding
+# them would just reproduce the gemma situation. The UI's free-text model
+# ID field covers anything not listed here, including either of these if
+# NVIDIA ever grants this account access.
 
 # Catalog note: NVIDIA regularly retires and replaces hosted models. If a
 # model here starts returning HTTP 410 ("end of life"), check the current
@@ -62,3 +150,24 @@ CURATED_MODELS = [
 # `live_available` so the UI can be cross-checked against it too.
 
 DEFAULT_MODEL_ID = CURATED_MODELS[0]["id"]
+
+
+def supports_tools(model_id: str) -> bool:
+    """Whether `model_id` is empirically verified to honor forced
+    tool_choice on this account. Anything not in the curated list
+    (including a free-typed custom model ID) defaults to False — the safe,
+    already-proven free-text + JSON-extraction path."""
+    for model in CURATED_MODELS:
+        if model["id"] == model_id:
+            return bool(model.get("supports_tools"))
+    return False
+
+
+def is_responsive(model_id: str) -> bool:
+    """Whether `model_id` answered at all in the last probe. A free-typed
+    custom model ID defaults to True: it hasn't been measured, and
+    pre-emptively warning about an unprobed model would be a guess."""
+    for model in CURATED_MODELS:
+        if model["id"] == model_id:
+            return bool(model.get("responsive"))
+    return True

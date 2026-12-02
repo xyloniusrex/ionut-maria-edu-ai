@@ -11,7 +11,8 @@ services:
     volumes:
       - ./backend/app:/app/app
       - ./backend/data:/app/data
-      - ${HOME}/Desktop:/host-desktop
+      # Pe Linux/macOS HOME e setat; pe Windows (PowerShell) se foloseste USERPROFILE.
+      - ${HOME:-${USERPROFILE}}/Desktop:/host-desktop
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     restart: unless-stopped
 

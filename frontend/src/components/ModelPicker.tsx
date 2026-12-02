@@ -16,11 +16,16 @@ export default function ModelPicker({ value, onChange }: Props) {
       .then((res) => {
         setModels(res.models);
         if (!value && res.models.length > 0) {
-          onChange(res.models[0].id);
+          // Never auto-select a model known not to answer: it would hang
+          // until the idle timeout and look like NVIDIA being unreachable.
+          const firstUsable = res.models.find((m) => m.responsive !== false) || res.models[0];
+          onChange(firstUsable.id);
         }
       })
       .catch((err) => setError(err.message));
   }, []);
+
+  const selected = models.find((m) => m.id === value);
 
   return (
     <div className="field">
@@ -29,9 +34,16 @@ export default function ModelPicker({ value, onChange }: Props) {
         {models.map((m) => (
           <option key={m.id} value={m.id}>
             {m.label}
+            {m.responsive === false ? " (nu răspunde)" : ""}
           </option>
         ))}
       </select>
+      {selected?.responsive === false && (
+        <p className="hint hint-error">
+          La ultima verificare, acest model nu a răspuns deloc — generarea se va opri cu
+          E_IDLE_TIMEOUT, ca și cum NVIDIA ar fi inaccesibil. Alege un model fără „(nu răspunde)”.
+        </p>
+      )}
       {error && <p className="hint hint-error">Nu am putut lua lista de modele: {error}</p>}
     </div>
   );

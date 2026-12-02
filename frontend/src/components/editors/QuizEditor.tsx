@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { Quiz, QuizQuestion, quizPlayerUrl, saveEdit } from "../../api";
-import SavedBadge from "../SavedBadge";
+import ExportActions from "../ExportActions";
 
 interface Props {
   quiz: Quiz;
@@ -67,9 +67,9 @@ export default function QuizEditor({ quiz, savedPath, displayPath }: Props) {
       const res = await saveEdit({ path, content_type: "quiz", quiz: { title, questions } });
       setPath(res.saved_path);
       setDisplay(res.display_path);
-      setStatus("✅ Salvat.");
+      setStatus("Salvat.");
     } catch (err: any) {
-      setStatus(`⚠️ ${err.message}`);
+      setStatus(err.message);
     } finally {
       setSaving(false);
     }
@@ -84,7 +84,7 @@ export default function QuizEditor({ quiz, savedPath, displayPath }: Props) {
           target="_blank"
           rel="noreferrer"
         >
-          ▶️ Lansează quiz-ul interactiv (pentru elevi)
+          Lansează quiz-ul interactiv (pentru elevi)
         </a>
       )}
 
@@ -145,10 +145,10 @@ export default function QuizEditor({ quiz, savedPath, displayPath }: Props) {
           + Întrebare
         </button>
         <button onClick={handleSave} disabled={saving || !path}>
-          {saving ? "Se salvează..." : "💾 Salvează modificările"}
+          {saving ? "Se salvează..." : "Salvează modificările"}
         </button>
       </div>
-      <SavedBadge savedPath={path} displayPath={display} status={status} />
+      <ExportActions artifact={{ path, displayPath: display, kind: "quiz" }} status={status} />
     </div>
   );
 }

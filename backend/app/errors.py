@@ -1,0 +1,177 @@
+"""Structured error taxonomy for the harness.
+
+Every user-facing failure raises (or is wrapped into) a `HarnessError`
+carrying a stable, English `code` plus three short Romanian strings: `what`
+happened, `why` it likely happened, and `how` to fix it. This replaces ad
+hoc exception strings so the UI — and whoever's debugging — can tell "the
+API key is wrong" apart from "the model stalled" apart from "the sandbox
+rejected the code" at a glance, instead of pattern-matching free text.
+
+To add a new code: see `.claude/skills/add-error-code/SKILL.md`.
+"""
+
+from dataclasses import dataclass
+from typing import Optional
+
+
+_REGISTRY: dict = {}
+
+
+@dataclass(frozen=True)
+class ErrorSpec:
+    code: str
+    what: str
+    why: str
+    how: str
+
+    def __post_init__(self) -> None:
+        _REGISTRY[self.code] = self
+
+
+def get_spec(code: str) -> ErrorSpec:
+    """Looks up a previously-defined ErrorSpec by its code — lets a caller
+    that only has a bare code string (e.g. a PluginResult.code crossing a
+    dataclass boundary) reconstruct the full what/why/how."""
+    return _REGISTRY.get(code, E_UNKNOWN)
+
+
+class HarnessError(ValueError):
+    """Subclasses ValueError so it flows through existing `except ValueError`
+    handling (pydantic validators, generate.py's finalize/save-edit error
+    handling) unchanged, while carrying the richer code/what/why/how."""
+
+    def __init__(self, spec: ErrorSpec, *, detail: Optional[str] = None):
+        self.code = spec.code
+        self.what = spec.what
+        self.why = spec.why
+        self.how = spec.how
+        self.detail = detail
+        super().__init__(f"[{spec.code}] {spec.what}")
+
+    def to_dict(self) -> dict:
+        d = {"code": self.code, "what": self.what, "why": self.why, "how": self.how}
+        if self.detail:
+            d["detail"] = self.detail
+        return d
+
+
+# --- the catalog: one ErrorSpec per failure mode the harness can produce ---
+
+E_AUTH_MISSING = ErrorSpec(
+    code="E_AUTH_MISSING",
+    what="Nu există o cheie API NVIDIA configurată.",
+    why="Nicio cheie nu a fost salvată din Setări, și nici în fișierul .env al serverului.",
+    how='Deschide Setările și salvează o cheie API NVIDIA (gratuită, de pe build.nvidia.com).',
+)
+
+E_IDLE_TIMEOUT = ErrorSpec(
+    code="E_IDLE_TIMEOUT",
+    what="Modelul nu a mai trimis niciun token de mai multe secunde, iar generarea a fost întreruptă.",
+    why=(
+        "Cheia API este validă — timeoutul nu are legătură cu validitatea ei. Fie modelul ales "
+        "este încărcat/lent chiar acum, fie timeoutul de inactivitate din Setări este prea mic "
+        "pentru rețeaua ta."
+    ),
+    how=(
+        "Crește timeoutul din Setări (minim recomandat: 60s), sau alege un alt model din listă — "
+        "unele modele NVIDIA răspund constant mai lent, sau se blochează fără eroare."
+    ),
+)
+
+E_EMPTY_RESPONSE = ErrorSpec(
+    code="E_EMPTY_RESPONSE",
+    what="Modelul a răspuns gol.",
+    why='Probabil a epuizat limita de tokeni cât încă "gândea", fără să ajungă la răspunsul propriu-zis.',
+    how="Încearcă din nou, sau alege un alt model.",
+)
+
+E_UPSTREAM_ERROR = ErrorSpec(
+    code="E_UPSTREAM_ERROR",
+    what="Apelul către API-ul NVIDIA a eșuat.",
+    why="Serverul NVIDIA a răspuns cu o eroare, sau modelul ales nu mai este disponibil pentru acest cont.",
+    how="Verifică lista de modele live din Setări, sau încearcă din nou în câteva momente.",
+)
+
+E_UNKNOWN_SKILL = ErrorSpec(
+    code="E_UNKNOWN_SKILL",
+    what="Tip de conținut necunoscut.",
+    why="Id-ul de tip de conținut trimis nu corespunde niciunui skill înregistrat.",
+    how="Reîncarcă pagina ca să iei din nou lista curentă de tipuri de conținut.",
+)
+
+E_UNKNOWN_PLUGIN = ErrorSpec(
+    code="E_UNKNOWN_PLUGIN",
+    what="Plugin necunoscut.",
+    why="Id-ul de plugin trimis nu corespunde niciunui plugin înregistrat.",
+    how="Reîncarcă pagina ca să iei din nou lista curentă de plugin-uri.",
+)
+
+E_JSON_PARSE = ErrorSpec(
+    code="E_JSON_PARSE",
+    what="Răspunsul modelului nu a putut fi interpretat ca JSON valid.",
+    why="Modelul a scris text în plus în jurul JSON-ului, sau structura nu respectă formatul cerut.",
+    how="Încearcă din nou — de obicei un al doilea răspuns e corect — sau alege un alt model.",
+)
+
+E_MARKDOWN_PARSE = ErrorSpec(
+    code="E_MARKDOWN_PARSE",
+    what="Răspunsul modelului nu a putut fi interpretat ca o structură de prezentare validă.",
+    why="Modelul nu a scris cel puțin un titlu (# ...) și un slide (## ...), așa cum cere formatul Markdown.",
+    how="Încearcă din nou — de obicei un al doilea răspuns e corect — sau alege un alt model.",
+)
+
+E_ANIMATION_SPEC = ErrorSpec(
+    code="E_ANIMATION_SPEC",
+    what="Schema de animație generată nu este validă.",
+    why="Modelul nu a completat corect câmpurile șablonului ales (sequence/counting/bar_growth).",
+    how="Încearcă din nou, sau alege un alt model — unele modele respectă mai bine formatul cerut.",
+)
+
+E_SANDBOX_REJECTED = ErrorSpec(
+    code="E_SANDBOX_REJECTED",
+    what="Codul generat a fost respins înainte de a rula.",
+    why="Codul conține un import sau o funcție interzisă în sandbox, sau are o eroare de sintaxă.",
+    how="Încearcă din nou — codul e generat automat din șablon, nu de model, deci e rar; raportează dacă persistă.",
+)
+
+E_SANDBOX_TIMEOUT = ErrorSpec(
+    code="E_SANDBOX_TIMEOUT",
+    what="Codul generat a durat prea mult și a fost întrerupt.",
+    why="Animația cerea prea multe cadre sau calcule pentru limita de timp a sandboxului.",
+    how="Încearcă un subiect mai simplu (mai puține elemente de numărat/etape).",
+)
+
+E_SANDBOX_FAILED = ErrorSpec(
+    code="E_SANDBOX_FAILED",
+    what="Rularea codului în sandbox a eșuat.",
+    why="Scriptul generat a întâlnit o eroare la execuție, sau nu a produs fișierul GIF așteptat.",
+    how="Încearcă din nou; dacă problema persistă cu orice subiect, verifică terminalul de debug.",
+)
+
+E_SAVE_FAILED = ErrorSpec(
+    code="E_SAVE_FAILED",
+    what="Materialul generat nu a putut fi salvat pe disc.",
+    why="Subfolderul configurat în Setări nu este valid, sau a apărut o eroare la scriere pe disc.",
+    how="Verifică locul de salvare din Setări (trebuie să fie în interiorul Desktop-ului).",
+)
+
+E_PLUGIN_NOT_CONFIGURED = ErrorSpec(
+    code="E_PLUGIN_NOT_CONFIGURED",
+    what="Plugin-ul nu este configurat.",
+    why="Lipsesc unul sau mai multe câmpuri obligatorii din Setări pentru acest plugin.",
+    how="Completează câmpurile cerute din Setări pentru acest plugin.",
+)
+
+E_PLUGIN_UPSTREAM_ERROR = ErrorSpec(
+    code="E_PLUGIN_UPSTREAM_ERROR",
+    what="Plugin-ul a eșuat la trimitere.",
+    why="Serviciul extern (ex: GitHub) a respins cererea — token invalid, repo inexistent, sau altă eroare a lui.",
+    how="Verifică datele plugin-ului din Setări (token, repo, branch) și încearcă din nou.",
+)
+
+E_UNKNOWN = ErrorSpec(
+    code="E_UNKNOWN",
+    what="A apărut o eroare neprevăzută.",
+    why="Eroare necunoscută, necatalogată încă în acest sistem.",
+    how="Încearcă din nou; dacă problema persistă, verifică terminalul de debug pentru detalii.",
+)

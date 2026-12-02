@@ -12,6 +12,16 @@ RUN useradd --create-home --shell /usr/sbin/nologin sandbox
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Pre-builds matplotlib's font cache as the sandbox user, at image-build
+# time (full resources, no rlimits yet). Without this, that one-time cache
+# build happens instead on the sandbox's first-ever animation request —
+# right under python_sandbox.py's tight --nproc/--as limits, where it
+# reliably fails with "can't start new thread" (verified: building it
+# needs far more process/thread headroom than running an animation ever
+# does). Baking it in means every container, even a freshly recreated one,
+# starts with a warm cache.
+RUN su -s /bin/sh sandbox -c "MPLBACKEND=Agg python3 -c 'import matplotlib.pyplot'"
+
 COPY app ./app
 
 EXPOSE 8000

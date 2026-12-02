@@ -1,16 +1,17 @@
 import { useState } from "react";
 
-import { ContentType, saveEdit } from "../../api";
-import SavedBadge from "../SavedBadge";
+import { ContentType, Illustration, saveEdit } from "../../api";
+import ExportActions from "../ExportActions";
 
 interface Props {
   text: string;
+  illustration?: Illustration | null;
   contentType: ContentType;
   savedPath: string | null;
   displayPath: string | null;
 }
 
-export default function TextEditor({ text, contentType, savedPath, displayPath }: Props) {
+export default function TextEditor({ text, illustration, contentType, savedPath, displayPath }: Props) {
   const [value, setValue] = useState(text);
   const [path, setPath] = useState(savedPath);
   const [display, setDisplay] = useState(displayPath);
@@ -25,9 +26,9 @@ export default function TextEditor({ text, contentType, savedPath, displayPath }
       const res = await saveEdit({ path, content_type: contentType, text: value });
       setPath(res.saved_path);
       setDisplay(res.display_path);
-      setStatus("✅ Salvat.");
+      setStatus("Salvat.");
     } catch (err: any) {
-      setStatus(`⚠️ ${err.message}`);
+      setStatus(err.message);
     } finally {
       setSaving(false);
     }
@@ -35,6 +36,12 @@ export default function TextEditor({ text, contentType, savedPath, displayPath }
 
   return (
     <div className="editor">
+      {illustration && (
+        <div className="text-illustration">
+          <img src={illustration.data_uri} alt={illustration.title || "Ilustrație generată"} />
+          {illustration.title && <p className="hint">{illustration.title}</p>}
+        </div>
+      )}
       <textarea
         className="editor-textarea"
         rows={16}
@@ -43,10 +50,10 @@ export default function TextEditor({ text, contentType, savedPath, displayPath }
       />
       <div className="button-row">
         <button onClick={handleSave} disabled={saving || !path}>
-          {saving ? "Se salvează..." : "💾 Salvează modificările"}
+          {saving ? "Se salvează..." : "Salvează modificările"}
         </button>
       </div>
-      <SavedBadge savedPath={path} displayPath={display} status={status} />
+      <ExportActions artifact={{ path, displayPath: display, kind: "text" }} status={status} />
     </div>
   );
 }

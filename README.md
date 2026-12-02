@@ -40,30 +40,124 @@ Două containere, orchestrate cu `docker-compose.yml`:
 - `frontend` — React + Vite + TypeScript, cu `@xterm/xterm` pentru terminalul
   din browser.
 
-## Pornire rapidă
+## Instalare pe Windows (pas cu pas)
 
-1. Clonează repo-ul și intră în folder:
+Instrucțiunile de mai jos sunt gândite pentru Windows 10/11 și se pot copia
+și lipi direct. Nu e nevoie să știi programare — doar să copiezi comenzile.
 
-   ```bash
-   git clone https://github.com/xyloniusrex/ionut-maria-edu-ai.git
-   cd ionut-maria-edu-ai
-   ```
+### Pasul 1 — Instalează Docker Desktop
 
-2. Ia o cheie API gratuită de pe [build.nvidia.com](https://build.nvidia.com)
-   (cont NVIDIA, apoi "Get API Key" la orice model).
-3. Pornește totul cu Docker (necesită Docker + Docker Compose; nu e nevoie de
-   `.env` — cheia se poate salva din interfață):
+1. Descarcă Docker Desktop de aici: <https://www.docker.com/products/docker-desktop/>
+2. Instalează-l (lasă bifată opțiunea „Use WSL 2”), apoi **repornește
+   calculatorul**.
+3. Pornește „Docker Desktop” din meniul Start și așteaptă până scrie
+   **„Engine running”** (balena din bara de jos devine stabilă).
 
-   ```bash
-   docker compose up --build
-   ```
+Dacă instalarea cere WSL, deschide **PowerShell ca Administrator**
+(click dreapta pe Start → „Terminal (Admin)”) și rulează:
 
-4. Deschide `http://localhost:5173` în browser, apasă „⚙️ Setări” și
-   salvează cheia API acolo.
+```powershell
+wsl --install
+```
 
-Fișierele generate se salvează automat pe `~/Desktop` al calculatorului tău —
-`docker-compose.yml` montează acel folder în container ca să poată scrie
-direct acolo (vezi secțiunea „Siguranța conținutului” mai jos).
+Apoi repornește calculatorul.
+
+### Pasul 2 — Instalează Git
+
+Descarcă și instalează Git de aici: <https://git-scm.com/download/win>
+(toate opțiunile implicite sunt bune).
+
+Verifică, în PowerShell:
+
+```powershell
+git --version
+docker --version
+docker compose version
+```
+
+Dacă toate trei afișează o versiune, poți continua.
+
+### Pasul 3 — Descarcă aplicația
+
+Deschide **PowerShell** (nu e nevoie de Administrator) și copiază:
+
+```powershell
+cd $HOME
+git clone https://github.com/xyloniusrex/ionut-maria-edu-ai.git
+cd ionut-maria-edu-ai
+```
+
+### Pasul 4 — Ia o cheie API gratuită de la NVIDIA
+
+1. Intră pe <https://build.nvidia.com> și fă-ți cont (gratuit).
+2. Deschide orice model din listă și apasă **„Get API Key”**.
+3. Copiază cheia (începe cu `nvapi-...`) și păstrează-o — o vei lipi în
+   aplicație la Pasul 6.
+
+### Pasul 5 — Pornește aplicația
+
+În același PowerShell, din folderul `ionut-maria-edu-ai`:
+
+```powershell
+docker compose up --build
+```
+
+Prima pornire durează câteva minute (se descarcă și se construiesc
+containerele). Lasă fereastra PowerShell **deschisă** cât timp folosești
+aplicația — acolo rulează serverul.
+
+### Pasul 6 — Deschide aplicația în browser
+
+```powershell
+start http://localhost:5173
+```
+
+În pagină, apasă **„⚙️ Setări”**, lipește cheia API NVIDIA și apasă
+„Salvează”. Gata — poți genera materiale.
+
+### Comenzi utile (copy-paste)
+
+| Ce vrei să faci | Comandă (PowerShell, din folderul aplicației) |
+| --- | --- |
+| Pornire normală (după prima instalare) | `docker compose up` |
+| Pornire în fundal | `docker compose up -d` |
+| Oprire | `docker compose down` |
+| Repornire după o actualizare | `docker compose up --build` |
+| Actualizare la ultima versiune | `git pull` apoi `docker compose up --build` |
+| Vezi logurile | `docker compose logs -f` |
+| Reconstruiește de la zero (dacă e stricat) | `docker compose down -v` apoi `docker compose build --no-cache` apoi `docker compose up` |
+| Revii în folderul aplicației | `cd $HOME\ionut-maria-edu-ai` |
+
+### Unde se salvează fișierele
+
+Materialele generate (`.pptx`, `.gif`, text) ajung automat pe **Desktop**-ul
+tău (`C:\Users\<numele-tău>\Desktop`). Folderul Desktop e montat în
+container, deci aplicația poate scrie doar acolo, nicăieri altundeva.
+
+### Probleme frecvente
+
+- **„docker: command not found” / „nu e recunoscut”** — Docker Desktop nu e
+  pornit sau nu e instalat. Pornește-l din meniul Start și așteaptă
+  „Engine running”.
+- **„port is already allocated”** — alt program folosește portul 5173 sau
+  8000. Oprește-l, sau rulează `docker compose down` și încearcă din nou.
+- **Pagina nu se deschide** — verifică fereastra PowerShell: dacă vezi erori,
+  rulează `docker compose down` apoi `docker compose up --build`.
+- **„invalid API key” / 401** — cheia NVIDIA e greșită sau expirată. Ia una
+  nouă de pe <https://build.nvidia.com> și salvează-o din „⚙️ Setări”.
+- **Nu apar fișiere pe Desktop** — în Docker Desktop → Settings → Resources →
+  File sharing, asigură-te că discul `C:` e partajat, apoi repornește
+  containerele.
+
+## Instalare pe Linux / macOS
+
+```bash
+git clone https://github.com/xyloniusrex/ionut-maria-edu-ai.git
+cd ionut-maria-edu-ai
+docker compose up --build
+```
+
+Apoi deschide `http://localhost:5173` și salvează cheia API din „⚙️ Setări”.
 
 Alternativ, poți pune cheia în `.env` (`cp .env.example .env`, completează
 `NVIDIA_API_KEY`) — dacă nu există nimic salvat prin interfață, backend-ul
@@ -128,6 +222,66 @@ de siguranță/limbaj/vârstă să se aplice mereu, indiferent de stil.
   pentru limitele de cale (nu se poate scrie în afara acelui folder).
 - Tot conținutul e generat de AI — recomandăm ca un adult să revadă rezultatul
   înainte de a-l folosi cu copiii.
+
+## Termeni de utilizare
+
+Citește-i înainte de a folosi aplicația cu copii. Prin folosirea aplicației
+accepți termenii de mai jos.
+
+### 1. Ce este și ce nu este aplicația
+
+Aplicația e un **instrument de asistență** pentru profesori și părinți. Nu
+înlocuiește profesorul, programa școlară, manualul sau judecata unui adult.
+Conținutul e generat automat de modele AI și poate fi **greșit, incomplet sau
+nepotrivit**, chiar dacă pare corect și bine scris.
+
+### 2. Supravegherea de către un adult este obligatorie
+
+**Fiecare material trebuie citit și verificat de un adult înainte de a fi
+arătat unui copil.** Aplicația nu e gândită pentru a fi folosită direct și
+nesupravegheat de copii.
+
+### 3. Uz local și personal
+
+Aplicația e făcută pentru rulare **pe calculatorul tău**, în rețea locală.
+Include un terminal de debug cu shell neîngrădit în container și un sandbox
+Python care **nu** e izolare la nivel de mașină virtuală. Nu expune
+porturile `8000` / `5173` pe internet și nu o rula ca serviciu public.
+
+### 4. Datele tale
+
+- Cheia API NVIDIA și celelalte setări (inclusiv un eventual token GitHub) se
+  păstrează **local**, în `backend/data/settings.json`. Nu sunt trimise
+  nicăieri în afară de serviciul căruia îi aparțin.
+- Textul cererilor tale este trimis către **NVIDIA API Catalog** pentru
+  generare și este supus termenilor NVIDIA. Nu introduce date personale ale
+  copiilor (nume complete, adrese, date medicale, note individuale) în
+  prompturi.
+- Exporturile opționale (GitHub, OneDrive / PowerPoint Online) trimit fișierul
+  generat către serviciul respectiv, doar la cererea ta explicită, folosind
+  contul tău.
+
+### 5. Drepturi de autor
+
+Materialele generate le folosești pe răspunderea ta. Verifică înainte de
+publicare sau distribuire, mai ales dacă rezultatul seamănă cu un text
+existent. Nu încărca în aplicație materiale pe care nu ai dreptul să le
+folosești.
+
+### 6. Fără garanții
+
+Aplicația e oferită „așa cum este”, fără nicio garanție. Autorii nu răspund
+pentru erori de conținut, pierderi de fișiere, costuri la furnizorii externi
+sau orice daune rezultate din folosire. Serviciile externe (NVIDIA, GitHub,
+Microsoft) pot fi modificate sau oprite oricând, iar modelele AI pot fi
+retrase — aplicația poate înceta să funcționeze fără preaviz.
+
+### 7. Folosiri interzise
+
+Nu folosi aplicația pentru a genera conținut violent, sexual, discriminatoriu,
+înșelător, pentru teme de casă prezentate ca muncă proprie a elevului, pentru
+evaluarea automată a copiilor fără validare umană, sau pentru orice scop
+ilegal.
 
 ## Extinderi posibile
 
