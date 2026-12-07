@@ -1,17 +1,26 @@
 import { useState } from "react";
 
-import { ContentType, Illustration, saveEdit } from "../../api";
+import { ContentType, Illustration, RefineContext, saveEdit } from "../../api";
 import ExportActions from "../ExportActions";
+import FollowUpPanel from "../FollowUpPanel";
 
 interface Props {
   text: string;
   illustration?: Illustration | null;
   contentType: ContentType;
+  refineContext: RefineContext | null;
   savedPath: string | null;
   displayPath: string | null;
 }
 
-export default function TextEditor({ text, illustration, contentType, savedPath, displayPath }: Props) {
+export default function TextEditor({
+  text,
+  illustration,
+  contentType,
+  refineContext,
+  savedPath,
+  displayPath,
+}: Props) {
   const [value, setValue] = useState(text);
   const [path, setPath] = useState(savedPath);
   const [display, setDisplay] = useState(displayPath);
@@ -53,6 +62,16 @@ export default function TextEditor({ text, illustration, contentType, savedPath,
           {saving ? "Se salvează..." : "Salvează modificările"}
         </button>
       </div>
+
+      <FollowUpPanel
+        context={refineContext}
+        artifact={() => ({ text: value })}
+        onApply={(artifact) => {
+          if (typeof artifact.text === "string") setValue(artifact.text);
+        }}
+        placeholder="Ex: scurtează al doilea paragraf · adaugă un exemplu cu animale · explică „evaporare” mai simplu"
+      />
+
       <ExportActions artifact={{ path, displayPath: display, kind: "text" }} status={status} />
     </div>
   );

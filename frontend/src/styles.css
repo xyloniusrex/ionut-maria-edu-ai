@@ -1730,3 +1730,224 @@ button.chip.chip-on {
     display: none;
   }
 }
+
+/* ---------------------------------------------------------------------
+   Arranging boxes on a slide (PresentationEditor's arrange mode)
+   --------------------------------------------------------------------- */
+
+.arrange-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.arrange-bar .hint {
+  margin: 0;
+  flex: 1;
+  min-width: 220px;
+}
+
+.arrange-toggle {
+  flex-shrink: 0;
+}
+
+.arrange-toggle-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b1220;
+  font-weight: 600;
+}
+
+/* The selected box's real position, in the same inches the .pptx uses. */
+.arrange-readout {
+  font-family: "Consolas", "Fira Code", monospace;
+  font-size: 0.85rem;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+/* The frame drawn over a movable element. `currentColor` is deliberate:
+   these sit on slides whose background is anything from white to a dark
+   gradient, and the frame inherits the readable color the slide's own
+   text already uses. */
+.arrange-frame {
+  position: absolute;
+  cursor: move;
+  outline: 1px dashed rgba(77, 141, 255, 0.9);
+  outline-offset: 0;
+  background: rgba(77, 141, 255, 0.07);
+  /* Above the slide's own text, so a drag can start anywhere inside the
+     box rather than only on its empty parts. */
+  z-index: 5;
+  touch-action: none;
+}
+
+.arrange-frame-on {
+  outline: 2px solid var(--accent);
+  background: rgba(77, 141, 255, 0.14);
+}
+
+.arrange-frame-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateY(-100%);
+  background: var(--accent);
+  color: #0b1220;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.arrange-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  border: 1px solid var(--accent);
+  touch-action: none;
+}
+
+/* Centred on the frame's own edges, so the handle a teacher grabs is the
+   edge that moves. */
+.arrange-handle-nw { top: -5px; left: -5px; }
+.arrange-handle-n  { top: -5px; left: calc(50% - 4px); }
+.arrange-handle-ne { top: -5px; right: -5px; }
+.arrange-handle-e  { top: calc(50% - 4px); right: -5px; }
+.arrange-handle-se { bottom: -5px; right: -5px; }
+.arrange-handle-s  { bottom: -5px; left: calc(50% - 4px); }
+.arrange-handle-sw { bottom: -5px; left: -5px; }
+.arrange-handle-w  { top: calc(50% - 4px); left: -5px; }
+
+/* The credit line on the cover and closing slides. Not editable on the
+   canvas on purpose — it comes from Setări → Semnătură, so editing it
+   here would be editing a copy. */
+.slide-signature {
+  line-height: 1.3;
+  pointer-events: none;
+  opacity: 0.95;
+}
+
+/* ---------------------------------------------------------------------
+   The follow-up field ("cere o modificare") and the raw-source panel
+   --------------------------------------------------------------------- */
+
+.followup {
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.followup-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.followup-head h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.followup-head .hint {
+  margin: 0;
+}
+
+.followup-log {
+  margin: 0 0 10px 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.followup-asked {
+  margin: 0;
+  font-style: italic;
+}
+
+.followup-changes {
+  margin: 2px 0 0 0;
+  padding-left: 18px;
+}
+
+.followup-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: inherit;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.followup-actions {
+  margin-top: 8px;
+  align-items: center;
+}
+
+.followup-thinking {
+  margin: 0;
+}
+
+.artifact-source {
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.artifact-source > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.artifact-source .hint {
+  margin: 6px 0;
+}
+
+.artifact-source textarea {
+  width: 100%;
+}
+
+/* Setări → Semnătură: what the signature will actually look like. */
+.signature-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.signature-preview .hint {
+  margin: 0 0 6px 0;
+}
+
+.signature-preview-lines {
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.signature-preview-lines div + div {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}

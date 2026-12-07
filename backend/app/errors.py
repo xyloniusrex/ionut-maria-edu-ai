@@ -222,6 +222,36 @@ E_SHELL_MISSING = ErrorSpec(
     ),
 )
 
+E_REFINE_OFF = ErrorSpec(
+    code="E_REFINE_OFF",
+    what="Modificările cerute în clar („mai simplu”, „adaugă un exemplu”) sunt oprite.",
+    why=(
+        "Agentul de modificări este dezactivat în Setări → Agenți, așa că materialul poate fi "
+        "schimbat doar de mână, din editor."
+    ),
+    how="Pornește „Agent de modificări (întrebarea de după)” în Setări → Agenți.",
+)
+
+E_REFINE_PARSE = ErrorSpec(
+    code="E_REFINE_PARSE",
+    what="Modelul a răspuns la cererea de modificare, dar răspunsul nu a putut fi citit.",
+    why=(
+        "Modelul a trimis altceva decât materialul întreg — de obicei doar partea schimbată, "
+        "sau o explicație în loc de conținut."
+    ),
+    how=(
+        "Încearcă din nou, formulând mai concret ce să schimbe (ex: „la slide 3, înlocuiește "
+        "exemplul”). Materialul de pe ecran nu a fost modificat."
+    ),
+)
+
+E_REFINE_UNSUPPORTED = ErrorSpec(
+    code="E_REFINE_UNSUPPORTED",
+    what="Acest tip de material nu poate fi modificat prin cereri în clar.",
+    why="Nu există încă o rețetă de modificare pentru acest tip de conținut.",
+    how="Modifică materialul direct din editor și salvează.",
+)
+
 E_UNKNOWN = ErrorSpec(
     code="E_UNKNOWN",
     what="A apărut o eroare neprevăzută.",

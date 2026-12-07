@@ -7,7 +7,7 @@ lesson, as before. Either way the result is Markdown text, illustrated by
 the same best-effort subagent.
 """
 
-from ..services import settings_store, text_illustrator, text_pipeline
+from ..services import settings_store, signature, text_illustrator, text_pipeline
 from ..services.prompts import grade_label
 from .base import EditResult, FinalizeResult, GenerationContext, Skill
 from .registry import register
@@ -75,6 +75,12 @@ async def _finalize(raw_text: str, ctx: GenerationContext) -> FinalizeResult:
             ctx.trace.child("planner", "Arhitect de text").event(
                 "plan", "fail", detail="planul nu a putut fi citit; se folosește textul generat"
             )
+
+    # Signed before anything else sees it, so what the editor shows is
+    # exactly what the .md file holds — and so a teacher who doesn't want
+    # the credit line on this one can simply delete it, which `apply_edit`
+    # then honours instead of stamping it back on.
+    text = signature.with_markdown_signature(text)
 
     ui_result = {"kind": "text", "text": text, "agents": report}
     illustration = await text_illustrator.generate_illustration(

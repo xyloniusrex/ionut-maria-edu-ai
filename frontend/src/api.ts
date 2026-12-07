@@ -132,6 +132,10 @@ export interface GenerateRequest {
   tone?: string;
   length?: string;
   detail?: string;
+  // An exact number of slides for this one generation, overriding the
+  // house style's range. Omitted (not 0) when the sidebar is on
+  // "Automat", and never sent by a non-presentation skill.
+  slide_count?: number;
 }
 
 /** One of the pre-generation writing pickers (ton / lungime / detaliu).
@@ -351,16 +355,44 @@ export interface Quiz {
   questions: QuizQuestion[];
 }
 
+/** One rectangle on the slide, in inches — the same unit the .pptx is
+ * built in, so a box dragged in the editor is written to the file
+ * verbatim (see `pptx_builder.box_override`, which re-clamps it). */
+export interface SlideBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Per-slide position overrides, present only once something has been
+ * dragged: absent means "use the house-style geometry", which is what
+ * every generated deck starts out as. */
+export interface SlideBoxes {
+  body?: SlideBox;
+  diagram?: SlideBox;
+}
+
+export interface OutlineBoxes {
+  title?: SlideBox;
+  subtitle?: SlideBox;
+}
+
 export interface Slide {
   heading: string;
   bullets: string[];
   notes?: string;
+  boxes?: SlideBoxes;
 }
 
 export interface Outline {
   title: string;
   subtitle?: string;
   slides: Slide[];
+  // The cover slide's own overrides. On the outline rather than on a
+  // slide because the cover is not one of `slides` — it is generated
+  // from the title and subtitle.
+  boxes?: OutlineBoxes;
 }
 
 // Hex colors picked from the topic's own text (see
@@ -412,6 +444,14 @@ export interface PresentationLayout {
   bullets_max: number;
   slides_min: number;
   slides_max: number;
+  // The credit line the .pptx actually carries, already assembled from
+  // the three signature fields (Setări → Semnătură). Empty when no name
+  // is set or decks are unsigned — the canvas then draws nothing.
+  signature: string[];
+  // The smallest box the drag handles may produce, matching
+  // `pptx_builder.MIN_BOX_IN` so the editor cannot create a rectangle
+  // the server would clamp back.
+  min_box_in: number;
 }
 
 export interface Illustration {
@@ -451,8 +491,26 @@ export interface DrawingSettings {
   free_drawing: boolean;
 }
 
+/** Who signs the material (Setări → Semnătură). Mirrors backend
+ * settings_store.AUTHOR_DEFAULTS; an empty `name` signs nothing at all,
+ * which is what a fresh install looks like. */
+export interface AuthorSettings {
+  name: string;
+  title: string;
+  school: string;
+  prefix: string;
+  sign_decks: boolean;
+  sign_texts: boolean;
+}
+
 export interface SettingsInfo {
   provider: { has_api_key: boolean; model_timeout_seconds: number; default_model: string };
+  author: AuthorSettings;
+  author_defaults: AuthorSettings;
+  // The signature exactly as it will be rendered, assembled server-side
+  // — so the panel shows the result instead of asking the teacher to
+  // picture how three fields get joined into two lines.
+  author_preview: string[];
   pedagogy: { custom_system_prompt: string } & Record<string, string>;
   style_groups: StyleGroup[];
   drawing: DrawingSettings;
@@ -481,6 +539,7 @@ export interface SettingsInfo {
 
 export interface SettingsUpdate {
   provider?: { nvidia_api_key?: string; model_timeout_seconds?: number; default_model?: string };
+  author?: Partial<AuthorSettings>;
   pedagogy?: { custom_system_prompt?: string } & Record<string, string | undefined>;
   drawing?: Partial<DrawingSettings>;
   save?: { subfolder?: string };
@@ -510,6 +569,66 @@ export type GenerateResult =
       // `layout.metrics` as the teacher edits.
       fit?: SlideFit[];
     };
+
+/** The editor's current artifact, in the one envelope both
+ * `/api/save-edit` and `/api/refine/stream` take — so the same object is
+ * what gets saved and what gets handed to the follow-up agent. */
+export type ArtifactEnvelope =
+  | { outline: Outline }
+  | { quiz: Quiz }
+  | { text: string }
+  | { source: string };
+
+/** Everything the follow-up agent needs to know about the material it is
+ * being asked to change. Captured when the generation finished, not read
+ * from the sidebar at send time: a follow-up is about the material on
+ * screen, and the sidebar may have moved on to the next topic. */
+export interface RefineContext {
+  model: string;
+  grade: number;
+  subject: string;
+  subject_id?: string;
+  topic: string;
+  content_type: ContentType;
+}
+
+export interface RefineRequest extends RefineContext {
+  instruction: string;
+  artifact: ArtifactEnvelope;
+  // Earlier instructions from this editing session, oldest first.
+  history: string[];
+}
+
+/** The revised artifact. One of the four content fields is set, matching
+ * the skill; `slide_map` comes back only for presentations. */
+export interface RefinedArtifact {
+  outline?: Outline;
+  quiz?: Quiz;
+  text?: string;
+  source?: string;
+  // new slide index -> the index it came from in the artifact that was
+  // sent, or null for a slide the agent added. Used to carry each
+  // slide's generated diagram across the change instead of dropping
+  // every picture on every follow-up.
+  slide_map?: (number | null)[];
+}
+
+export type RefineEvent =
+  | { phase: "connecting" }
+  | {
+      phase: "pipeline";
+      enabled: boolean;
+      skill: string;
+      subject: { id: string; label: string };
+      model: string;
+      stage: "refine";
+    }
+  | { phase: "generating" }
+  | { phase: "retrying"; attempt: number; of: number; model?: string; fallback?: boolean }
+  | { phase: "thinking"; text: string }
+  | { phase: "delta"; text: string }
+  | { phase: "done"; artifact: RefinedArtifact; summary: string[]; model: string }
+  | ({ phase: "error" } & HarnessErrorInfo);
 
 export type StreamEvent =
   | { phase: "connecting" }
@@ -581,17 +700,23 @@ export async function runPlugin(pluginId: string, path: string): Promise<PluginR
   return handleJson(res);
 }
 
-/** Streams a generation request as newline-delimited JSON events. Pass an
- * AbortSignal (e.g. from an AbortController) to let the caller stop it. */
-export async function streamGenerate(
-  req: GenerateRequest,
-  onEvent: (event: StreamEvent) => void,
+/** Reads an NDJSON stream from `path`, handing each line to `onEvent`.
+ *
+ * Shared by the two endpoints that stream: generating material and
+ * revising it. Both emit the same phase vocabulary and both end with
+ * exactly one terminal event, so the "did this actually finish?" check
+ * below — the thing that used to leave the UI spinning forever on a
+ * backend restart — belongs here once rather than in each caller. */
+async function _streamNdjson<E extends { phase: string }>(
+  path: string,
+  body: unknown,
+  onEvent: (event: E) => void,
   signal: AbortSignal
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/generate/stream`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
+    body: JSON.stringify(body),
     signal,
   });
   if (!res.ok || !res.body) {
@@ -610,7 +735,7 @@ export async function streamGenerate(
   let terminated = false;
 
   const emit = (line: string) => {
-    const event: StreamEvent = JSON.parse(line);
+    const event: E = JSON.parse(line);
     if (event.phase === "done" || event.phase === "error") terminated = true;
     onEvent(event);
   };
@@ -640,6 +765,29 @@ export async function streamGenerate(
   }
 
   if (!terminated) throw new HarnessApiError(STREAM_TRUNCATED);
+}
+
+/** Streams a generation request as newline-delimited JSON events. Pass an
+ * AbortSignal (e.g. from an AbortController) to let the caller stop it. */
+export function streamGenerate(
+  req: GenerateRequest,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal
+): Promise<void> {
+  return _streamNdjson("/api/generate/stream", req, onEvent, signal);
+}
+
+/** Asks the follow-up agent to change the material the editor is showing.
+ *
+ * Writes nothing: the `done` event carries the revised artifact, and
+ * saving it stays the teacher's own next action — which is what makes a
+ * follow-up that got it wrong cost nothing but a re-read. */
+export function streamRefine(
+  req: RefineRequest,
+  onEvent: (event: RefineEvent) => void,
+  signal: AbortSignal
+): Promise<void> {
+  return _streamNdjson("/api/refine/stream", req, onEvent, signal);
 }
 
 export interface SaveEditPayload {

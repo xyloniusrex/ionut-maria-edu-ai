@@ -11,6 +11,7 @@ import {
   HarnessErrorInfo,
   PluginRunResult,
   quizPlayerUrl,
+  RefineContext,
   SkillInfo,
   streamGenerate,
   StyleGroup,
@@ -33,6 +34,12 @@ const GRADES = [
 // field, and whatever is typed there becomes the subject's name in the
 // prompts (see backend/app/services/subjects.resolve).
 const FREE_SUBJECT_ID = "general";
+
+// The exact slide counts the sidebar offers, plus "Automat" (0), which
+// leaves the house style's range in force. Capped at 15 because past
+// that a single generation is both slow and not a lesson any more — the
+// range in Setări → Prezentări still goes to 30 for anyone who means it.
+const SLIDE_COUNTS = [0, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15];
 
 function errorFromCatch(err: any): DisplayError {
   if (err instanceof HarnessApiError) return err.info;
@@ -61,6 +68,9 @@ export default function App() {
   // labels and the prompt text behind them can't drift apart.
   const [styleGroups, setStyleGroups] = useState<StyleGroup[]>([]);
   const [styleValues, setStyleValues] = useState<Record<string, string>>({});
+  // An exact number of slides for this generation; 0 = the house style's
+  // range. Only sent for presentation skills — nothing else has slides.
+  const [slideCount, setSlideCount] = useState(0);
 
   const [phase, setPhase] = useState<Phase>("idle");
   // Seconds the backend has been post-processing (running the slide/section
@@ -81,6 +91,11 @@ export default function App() {
   const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([]);
   const [result, setResult] = useState<GenerateResult | null>(null);
   const [resultContentType, setResultContentType] = useState<ContentType | null>(null);
+  // What the follow-up agent is told about the material now on screen.
+  // Frozen at the moment the generation finished rather than read from
+  // the sidebar when a follow-up is sent: by then the teacher may have
+  // typed the next topic, and "fă-l mai simplu" is about this deck.
+  const [resultContext, setResultContext] = useState<RefineContext | null>(null);
   const [error, setError] = useState<DisplayError | null>(null);
   const [saveWarning, setSaveWarning] = useState<DisplayError | null>(null);
   const [savedPath, setSavedPath] = useState<string | null>(null);
@@ -142,6 +157,7 @@ export default function App() {
       ? freeSubject.trim()
       : subjectsManifest?.overrides[subjectId]?.label || selectedSubject?.label || "";
 
+  const selectedSkill = skills.find((skill) => skill.id === contentType);
   const effectiveModel = customModel.trim() || model;
   const loading = phase === "connecting" || phase === "generating" || phase === "processing";
 
@@ -196,6 +212,11 @@ export default function App() {
       topic,
       content_type: requestedType,
       ...styleValues,
+      // Omitted entirely on "Automat" and for every skill without
+      // slides: the server reads its absence as "use the range".
+      ...(slideCount && selectedSkill?.kind === "presentation"
+        ? { slide_count: slideCount }
+        : {}),
     };
 
     try {
@@ -243,6 +264,14 @@ export default function App() {
           } else if (event.phase === "done") {
             setResult(event.result);
             setResultContentType(requestedType);
+            setResultContext({
+              model: effectiveModel,
+              grade,
+              subject: subjectLabel || "Altă materie",
+              subject_id: subjectId || undefined,
+              topic,
+              content_type: requestedType,
+            });
             setSavedPath(event.saved_path);
             setDisplayPath(event.display_path);
             setPhase("done");
@@ -350,6 +379,24 @@ export default function App() {
             )}
           </div>
 
+          {selectedSkill?.kind === "presentation" && (
+            <div className="field">
+              <label>Număr de slide-uri</label>
+              <select value={slideCount} onChange={(e) => setSlideCount(Number(e.target.value))}>
+                {SLIDE_COUNTS.map((count) => (
+                  <option key={count} value={count}>
+                    {count === 0 ? "Automat (după stil)" : `Exact ${count}`}
+                  </option>
+                ))}
+              </select>
+              <p className="hint">
+                {slideCount === 0
+                  ? "Se folosește intervalul din Setări → Prezentări (de obicei 5–7), plus ajustarea materiei."
+                  : `Arhitectul primește exact ${slideCount} slide-uri de planificat, în locul intervalului din setări.`}
+              </p>
+            </div>
+          )}
+
           {styleGroups.map((group) => (
             <div className="field" key={group.key}>
               <label>{group.label}</label>
@@ -393,6 +440,7 @@ export default function App() {
             agentEvents={agentEvents}
             result={result}
             resultContentType={resultContentType}
+            refineContext={resultContext}
             error={error}
             saveWarning={saveWarning}
             savedPath={savedPath}

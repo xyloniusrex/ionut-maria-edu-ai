@@ -1,19 +1,49 @@
 import { useState } from "react";
 
-import { Quiz, QuizQuestion, quizPlayerUrl, saveEdit } from "../../api";
+import { Quiz, QuizQuestion, quizPlayerUrl, RefineContext, saveEdit } from "../../api";
+import ArtifactSource from "../ArtifactSource";
 import ExportActions from "../ExportActions";
+import FollowUpPanel from "../FollowUpPanel";
 
 interface Props {
   quiz: Quiz;
+  refineContext: RefineContext | null;
   savedPath: string | null;
   displayPath: string | null;
+}
+
+/** Whatever came out of the JSON panel or the follow-up agent, checked
+ * before it replaces editor state. The quiz player and the saved file
+ * both assume `correct_index` points at a real option, so a quiz that
+ * fails that is rejected here rather than written out. */
+function asQuiz(value: any): Quiz {
+  if (!value || typeof value !== "object") throw new Error("Structura trebuie să fie un obiect.");
+  const questions = Array.isArray(value.questions) ? value.questions : null;
+  if (!questions || questions.length === 0) throw new Error('Lipsește lista "questions".');
+  return {
+    title: String(value.title ?? ""),
+    questions: questions.map((raw: any, i: number) => {
+      const options = Array.isArray(raw?.options) ? raw.options.map((o: any) => String(o)) : [];
+      if (options.length < 2) throw new Error(`Întrebarea ${i + 1} are mai puțin de două variante.`);
+      const correct = Number(raw?.correct_index);
+      if (!Number.isInteger(correct) || correct < 0 || correct >= options.length) {
+        throw new Error(`Întrebarea ${i + 1}: "correct_index" nu arată spre o variantă existentă.`);
+      }
+      return {
+        question: String(raw?.question ?? ""),
+        options,
+        correct_index: correct,
+        explanation: raw?.explanation ? String(raw.explanation) : undefined,
+      };
+    }),
+  };
 }
 
 function emptyQuestion(): QuizQuestion {
   return { question: "", options: ["", ""], correct_index: 0, explanation: "" };
 }
 
-export default function QuizEditor({ quiz, savedPath, displayPath }: Props) {
+export default function QuizEditor({ quiz, refineContext, savedPath, displayPath }: Props) {
   const [title, setTitle] = useState(quiz.title);
   const [questions, setQuestions] = useState<QuizQuestion[]>(quiz.questions);
   const [path, setPath] = useState(savedPath);
@@ -148,6 +178,28 @@ export default function QuizEditor({ quiz, savedPath, displayPath }: Props) {
           {saving ? "Se salvează..." : "Salvează modificările"}
         </button>
       </div>
+
+      <FollowUpPanel
+        context={refineContext}
+        artifact={() => ({ quiz: { title, questions } })}
+        onApply={(artifact) => {
+          if (!artifact.quiz) return;
+          const next = asQuiz(artifact.quiz);
+          setTitle(next.title);
+          setQuestions(next.questions);
+        }}
+        placeholder="Ex: scoate ultima întrebare · fă întrebarea 2 mai grea · adaugă o întrebare despre scădere"
+      />
+
+      <ArtifactSource
+        value={{ title, questions }}
+        onApply={(parsed) => {
+          const next = asQuiz(parsed);
+          setTitle(next.title);
+          setQuestions(next.questions);
+        }}
+      />
+
       <ExportActions artifact={{ path, displayPath: display, kind: "quiz" }} status={status} />
     </div>
   );

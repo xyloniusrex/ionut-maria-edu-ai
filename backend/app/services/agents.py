@@ -291,6 +291,32 @@ ROLES: List[AgentRole] = [
         default_temperature=0.3,
         default_max_tokens=3072,
     ),
+    # --- the follow-up role, shared by every skill -----------------------
+    AgentRole(
+        id="reviser",
+        label="Agent de modificări (întrebarea de după)",
+        description=(
+            "Primește materialul deja generat, exact cum arată pe ecran, plus ce ai cerut în clar "
+            "(„slide-ul 3 e prea greu”, „adaugă un exemplu cu bani”) și îl trimite înapoi modificat, "
+            "spunând ce a schimbat. Oprit, câmpul de modificări din editor dispare și materialul se "
+            "schimbă numai de mână."
+        ),
+        stage="review",
+        skills=("prezentare", "lectie", "poveste", "quiz", "animatie"),
+        # The teacher's model, not the structured one: this call rewrites
+        # prose a child will read, which is the line this harness draws
+        # between "whose model choice is this" and "this output is a spec".
+        default_model=MAIN,
+        # Lower than a first draft's 0.6: a follow-up is asked to change
+        # one thing and leave the rest alone, and temperature is exactly
+        # what makes a model rewrite what nobody asked about.
+        default_temperature=0.35,
+        # The largest budget of any role, and it has to be: the answer is
+        # the *whole* artifact every time (see services/refine.py on why
+        # a full rewrite beats a diff), so a seven-slide deck plus a
+        # reasoning model's hidden thinking both come out of this.
+        default_max_tokens=14336,
+    ),
 ]
 
 _BY_ID: Dict[str, AgentRole] = {role.id: role for role in ROLES}

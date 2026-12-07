@@ -109,7 +109,7 @@ def _parse_briefs(outline: dict, slides_max: int) -> List[SlideBrief]:
         briefs.append(
             SlideBrief(
                 index=len(briefs),
-                heading=str(raw.get("heading") or "").strip() or f"Slide {len(briefs) + 1}",
+                heading=markdown_outline.clean_heading(raw.get("heading")) or f"Slide {len(briefs) + 1}",
                 points=points,
                 role=role if role in SLIDE_ROLE_LABELS else "",
                 visual_hint=visual_hint,
@@ -139,7 +139,7 @@ async def build_deck(
     if not briefs:
         raise ValueError("Planul nu conține niciun slide.")
 
-    title = plan_outline.get("title", "") or topic
+    title = markdown_outline.clean_heading(plan_outline.get("title", "")) or topic
     subtitle = plan_outline.get("subtitle", "")
     headings = [brief.heading for brief in briefs]
 

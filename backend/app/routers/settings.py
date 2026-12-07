@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 from .. import plugins, skills
 from ..services import agents, memories, pptx_theme, settings_store, shell_profile
-from ..services import style_options, subjects
+from ..services import signature, style_options, subjects
 
 router = APIRouter()
 
@@ -44,6 +44,7 @@ class SettingsUpdate(BaseModel):
     provider: Optional[dict] = None
     pedagogy: Optional[dict] = None
     save: Optional[dict] = None
+    author: Optional[dict] = None
     deck: Optional[dict] = None
     text: Optional[dict] = None
     quiz: Optional[dict] = None
@@ -60,7 +61,7 @@ class ResetRequest(BaseModel):
 
     `target` names what to clear: "subject" or "agent_role" (both need
     `id`), or one of the closed sections ("deck", "text", "quiz",
-    "agents", "drawing", "terminal"). Needed because for the namespaced
+    "agents", "drawing", "terminal", "author"). Needed because for the namespaced
     sections "default" is the *absence* of a stored value, which a patch
     of values cannot express."""
 
@@ -104,6 +105,12 @@ def _snapshot() -> dict:
         "style_groups": [g.manifest() for g in style_options.GROUPS],
         "drawing": settings_store.get_drawing_settings(),
         "save": {"subfolder": settings_store.get_save_subfolder()},
+        # Who signs the material, plus the signature exactly as it will be
+        # rendered — so the UI shows the result instead of asking the
+        # teacher to picture how three fields get joined into two lines.
+        "author": settings_store.get_author_settings(),
+        "author_defaults": settings_store.AUTHOR_DEFAULTS,
+        "author_preview": signature.lines(),
         # Echoed already-coerced, plus the picker's options and the
         # factory defaults — so the UI never has to hardcode either and a
         # "Reset" button is just a POST of `deck_defaults`.
@@ -156,6 +163,8 @@ def write_settings(body: SettingsUpdate):
         settings_store.update_section("pedagogy", patch)
     if body.save:
         settings_store.update_section("save", body.save)
+    if body.author:
+        settings_store.update_author_settings(body.author)
     if body.deck:
         # Unknown keys are dropped rather than stored: the deck section is
         # a closed, typed shape (DECK_DEFAULTS), unlike the plugin
@@ -212,4 +221,6 @@ def reset_settings(body: ResetRequest):
         settings_store.update_section("drawing", dict(settings_store.DRAWING_DEFAULTS))
     elif target == "terminal":
         settings_store.update_section("terminal", dict(settings_store.TERMINAL_DEFAULTS))
+    elif target == "author":
+        settings_store.update_section("author", dict(settings_store.AUTHOR_DEFAULTS))
     return _snapshot()

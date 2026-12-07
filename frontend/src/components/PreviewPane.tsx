@@ -1,4 +1,4 @@
-import { AgentEvent, ContentType, GenerateResult, PluginRunResult } from "../api";
+import { AgentEvent, ContentType, GenerateResult, PluginRunResult, RefineContext } from "../api";
 import { AgentBoard, AgentSummary } from "./AgentActivity";
 import AnimationEditor from "./editors/AnimationEditor";
 import ErrorBlock, { DisplayError } from "./ErrorBlock";
@@ -21,6 +21,9 @@ interface Props {
   agentEvents: AgentEvent[];
   result: GenerateResult | null;
   resultContentType: ContentType | null;
+  // Handed to whichever editor mounts, so its follow-up field knows what
+  // material it is asking about. Null until something has been generated.
+  refineContext: RefineContext | null;
   error: DisplayError | null;
   saveWarning: DisplayError | null;
   savedPath: string | null;
@@ -54,6 +57,7 @@ export default function PreviewPane({
   agentEvents,
   result,
   resultContentType,
+  refineContext,
   error,
   saveWarning,
   savedPath,
@@ -166,17 +170,24 @@ export default function PreviewPane({
           text={result.text}
           illustration={result.illustration}
           contentType={resultContentType || "lectie"}
+          refineContext={refineContext}
           savedPath={savedPath}
           displayPath={displayPath}
         />
       )}
       {result.kind === "quiz" && (
-        <QuizEditor quiz={result.quiz} savedPath={savedPath} displayPath={displayPath} />
+        <QuizEditor
+          quiz={result.quiz}
+          refineContext={refineContext}
+          savedPath={savedPath}
+          displayPath={displayPath}
+        />
       )}
       {result.kind === "animation" && (
         <AnimationEditor
           source={result.source}
           gifDataUri={result.gif_data_uri}
+          refineContext={refineContext}
           savedPath={savedPath}
           displayPath={displayPath}
         />
@@ -188,6 +199,7 @@ export default function PreviewPane({
           theme={result.theme}
           layout={result.layout}
           fit={result.fit}
+          refineContext={refineContext}
           savedPath={savedPath}
           displayPath={displayPath}
         />

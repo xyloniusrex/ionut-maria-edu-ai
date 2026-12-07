@@ -21,9 +21,9 @@ iar lucrurile despre clasa ta pe care modelul trebuie să le țină minte se
 salvează ca [memorii](#memorii-salvate).
 
 Interfața permite alegerea modelului NVIDIA folosit (vezi `backend/app/services/catalog.py`),
-are o pagină de **Setări** împărțită în zece secțiuni (model și conexiune,
-pedagogie, materii, agenți, prezentări, lecții/povești/quiz, desene, memorii,
-terminal, salvare și integrări) cu un câmp de căutare, și include un
+are o pagină de **Setări** împărțită în unsprezece secțiuni (model și conexiune,
+pedagogie, semnătură, materii, agenți, prezentări, lecții/povești/quiz, desene,
+memorii, terminal, salvare și integrări) cu un câmp de căutare, și include un
 **terminal de debug** (shell real, în browser, cu autocompletare în stil fish)
 conectat direct la containerul backend. Tema e întunecată (dark).
 
@@ -31,6 +31,18 @@ Generarea se vede în timp real (streaming, cu buton de **⏹ Oprește**), orice
 material generat poate fi editat direct în pagină și re-salvat, se salvează
 automat pe `~/Desktop` al calculatorului tău, iar quiz-urile au un buton care
 lansează o pagină interactivă separată pentru elevi.
+
+Materialul generat nu e un punct final:
+
+- **Ceri o modificare în clar** — „slide-ul 3 e prea greu pentru clasa a II-a”,
+  „adaugă o întrebare despre scădere” — și un agent rescrie materialul,
+  spunând ce a schimbat. Vezi
+  [Modificări cerute în clar](#modificări-cerute-în-clar-întrebarea-de-după).
+- **Muți și redimensionezi casetele** direct pe slide, cu mouse-ul, ca în
+  PowerPoint. Vezi [Aranjarea slide-ului](#aranjarea-slide-ului-drag-and-drop).
+- **Editezi direct structura** (JSON) a oricărui material, dacă e mai rapid așa
+  sau dacă vrei să o dai altui program/agent.
+- **Îți pui numele** pe ce generezi, o dată, în Setări → Semnătură.
 
 ## Arhitectură
 
@@ -244,6 +256,13 @@ Așa că generarea are două etape:
 | notiță | Scrie linia „> ...” — ce poate spune profesorul cu voce tare |
 | diagramă | Decide, din textul final al acelui slide, dacă o diagramă ajută — și o completează, doar din șabloanele permise materiei |
 
+Pe lângă acești agenți de generare există unul care nu scrie nimic de la
+zero: **agentul de modificări**, cel care primește materialul deja făcut plus
+ce ai cerut în clar și îl trimite înapoi schimbat — vezi
+[Modificări cerute în clar](#modificări-cerute-în-clar-întrebarea-de-după).
+E în aceeași listă, cu aceleași reglaje, pentru că e același fel de lucru: un
+apel la model, cu un rol, un model și un buget.
+
 Textul și verificarea merg în ordine (nu ai ce verifica înainte să existe
 textul); notița și diagrama rulează simultan după ele, pentru că amândouă
 depind doar de textul final. Slide-urile merg în paralel între ele, limitate
@@ -449,7 +468,7 @@ Materii):
 | Temă de culoare | `Automat` = paleta se alege după materie (`pptx_theme.pick_theme`); o materie aleasă explicit fixează aceeași paletă pentru toate prezentările |
 | Culoare principală / accent | Suprascriu culorile temei (ex. culorile școlii); gol = culorile temei |
 | Font, Mărime text | Fontul și mărimea textului din slide-uri |
-| Număr de slide-uri, Idei pe slide | Intervalele cerute modelului în prompt |
+| Număr de slide-uri, Idei pe slide | Intervalele cerute modelului în prompt (bara din stânga poate cere un număr **exact** doar pentru o generare — vezi mai jos) |
 | Notițe pentru profesor | Linia `> ...` per slide — dacă e oprită, modelul nici nu o mai scrie |
 | Diagrame generate automat | Pornește/oprește subagentul de diagrame (`diagram_subagent`) |
 | Slide final, Numerotarea slide-urilor | Slide-ul „Mulțumim!” și numărul din colț |
@@ -462,6 +481,21 @@ slide (câte slide-uri/idei cere modelului) și generatorul de fișier
 deci se aplică identic la fișierul `.pptx`, la previzualizarea din editor și la
 diagrame. Ca să adaugi o setare nouă: un câmp în `DECK_DEFAULTS`, un rând în
 `components/settings/DeckSection.tsx`, și citirea lui acolo unde contează.
+
+### Un număr exact de slide-uri, pentru o singură generare
+
+Setarea din „Prezentări” e un *interval* (implicit 5-7), pentru că așa are
+modelul loc să împartă subiectul cum e firesc. Dar uneori ai nevoie de un
+număr fix — ai 20 de minute, sau prezentarea trebuie să intre într-o oră
+anume. De aceea bara din stânga are, pentru prezentări, câmpul **„Număr de
+slide-uri”**: `Automat (după stil)` lasă intervalul în vigoare, iar
+`Exact 6` îl fixează pentru generarea asta și numai pentru ea.
+
+Tehnic, un număr exact e pur și simplu intervalul în care ambele capete sunt
+egale (`slides_min = slides_max = 6`), fixat în `GenerateRequest.deck()`. Nu
+e un al treilea câmp pe lângă interval, pentru că tot ce citește intervalul
+mai departe — promptul arhitectului, limita la care se taie planul, linia
+„N slide-uri (stil: X-Y)” din editor — funcționează atunci neschimbat.
 
 ### Același lucru, pentru celelalte materiale
 
@@ -495,6 +529,136 @@ Geometria slide-ului (unde stă fiecare element, în inch) e într-un singur loc
 `pptx_builder.LAYOUT`, și e trimisă editorului odată cu prezentarea. Pânza din
 editor e desenată din acele numere, în unități `cqw` (sutimi din lățimea
 pânzei), deci e proporțională cu slide-ul real indiferent de mărimea ferestrei.
+
+## Modificări cerute în clar (întrebarea de după)
+
+Un material care a ieșit 80% bun avea, până acum, două căi mai departe, și
+ambele erau proaste: generezi din nou de la același subiect și pierzi și cele
+80% care erau în regulă, sau repari fiecare slide de mână. Lipsea exact
+lucrul pe care un profesor l-ar spune cu voce tare — „slide-ul 3 e prea greu
+pentru ei” — așa că acum asta se și scrie, într-un câmp sub orice material
+generat:
+
+- „Slide 3 e prea greu pentru clasa a II-a.”
+- „Adaugă un slide la final despre cum economisim apa.”
+- „Scoate ultima întrebare și fă-o pe a doua mai grea.”
+- „Explică «evaporare» mai simplu, cu un exemplu din bucătărie.”
+- „Fă animația mai lentă și schimbă culorile în verde.”
+
+Merge pentru toate cele cinci tipuri de material (prezentare, lecție,
+poveste, quiz, animație). Trei lucruri sunt intenționat așa:
+
+- **Nu se salvează nimic.** Agentul trimite înapoi materialul modificat,
+  editorul îl aplică pe ecran, iar fișierul de pe disc se rescrie abia când
+  apeși butonul de salvare al editorului. O modificare care a ieșit prost te
+  costă o recitire, nu un fișier stricat.
+- **Cererile se adună.** Fiecare cerere anterioară e trimisă din nou împreună
+  cu următoarea, așa că „fă-l mai scurt” urmat de „acum adaugă un slide” nu
+  anulează prima. (Materialele intermediare *nu* se trimit — ar arăta
+  modelului mai multe versiuni contradictorii ale aceluiași lucru.)
+- **Spune ce a schimbat.** Agentul întoarce o listă scurtă de modificări,
+  afișată sub fiecare cerere — singura parte a unei revizuiri pe care o
+  verifici mai repede decât recitind materialul.
+
+Agentul primește materialul **întreg** în prompt și îl trimite **întreg**
+înapoi, nu un „patch”. Varianta cu patch-uri („slide 3, punctul 2, înlocuiește
+cu...”) pare mai ieftină, dar e mai fragilă: nu există un limbaj de patch pe
+care un model să nu-l greșească subtil, iar rezultatul întreg trece prin exact
+aceleași verificări ca un material generat de la zero.
+
+Ce **nu** poate pierde, pentru că nici nu i se arată: pozițiile casetelor pe
+care le-ai mutat tu și notițele profesorului despre care nu l-ai întrebat
+nimic. Acelea sunt împerecheate înapoi după titlul slide-ului
+(`services/refine.py`), ceea ce e și felul în care fiecare slide își păstrează
+diagrama deja generată în loc să le piardă pe toate la fiecare modificare.
+
+Rulează ca orice alt apel al aplicației, prin rolul **„Agent de modificări
+(întrebarea de după)”** din Setări → Agenți: are propriul model, propria
+temperatură (0.35 — mai mică decât la o primă scriere, pentru că i se cere să
+schimbe un lucru și să lase restul în pace) și propriul buget de tokeni (cel
+mai mare dintre toate rolurile, pentru că răspunsul e materialul întreg).
+Dacă oprești rolul, câmpul de modificări îți spune exact asta.
+
+Dacă răspunsul vine necitibil (modelul a consumat tot bugetul „gândind” și a
+trimis altceva decât materialul — se întâmplă, e măsurat), cererea se încearcă
+din nou automat, iar a doua încercare merge pe
+[modelul de rezervă](#modelul-de-rezervă). Nu pierzi cererea pentru o
+încercare nereușită.
+
+### Structura materialului, direct (JSON)
+
+Sub editorul de prezentări și cel de quiz-uri e un panou pliat, **„Codul
+materialului (JSON)”**: exact obiectul pe care editorul îl salvează în fișier
+și pe care îl citește agentul de modificări. Poate fi editat de mână, copiat
+în altă parte, sau înlocuit cu altul lipit acolo.
+
+Există pentru că editorul vizual și agentul de modificări pot exprima doar
+ceea ce au fost construite să exprime, iar un material e, până la urmă, un
+obiect JSON: nu e niciun motiv pentru care „schimbă ordinea slide-urilor 2 și
+5, rescrie ambele titluri și mută caseta de text pe fiecare” să fie
+imposibil doar pentru că nu există un buton pentru asta. E și ce face
+materialul *scriptabil*: JSON-ul de acolo e tot contractul, deci îl poți da
+unui alt program — sau unui alt agent, în altă fereastră — și lipi rezultatul
+înapoi. Orice e lipit acolo e validat înainte să intre în editor (un quiz al
+cărui răspuns corect arată în afara listei de variante e respins pe loc, nu
+scris în fișier).
+
+## Aranjarea slide-ului (drag and drop)
+
+Pânza din editorul de prezentări nu mai e doar o previzualizare. Butonul
+**„✥ Aranjează pozițiile”** de deasupra ei comută într-un mod în care
+casetele se mută și se redimensionează cu mouse-ul, ca în PowerPoint:
+
+- **tragi caseta** ca să o muți;
+- **tragi unul din cele opt pătrățele** ca să o redimensionezi;
+- **săgețile** o mișcă fin (cu `Shift` — de cinci ori mai mult), `Escape`
+  deselectează;
+- **„Resetează caseta” / „Resetează slide-ul”** readuc stilul casei.
+
+Se pot muta: caseta de **titlu** și cea de **subtitlu** de pe slide-ul de
+titlu, și caseta de **text** și cea de **diagramă** de pe fiecare slide de
+conținut. Restul nu: banda colorată de sus, dunga de accent, insigna,
+numărul din colț și petele decorative sunt *stilul casei* — sunt la fel pe
+fiecare slide al fiecărei prezentări, și exact asta face ca o prezentare să
+arate ca o singură prezentare. Slide-ul final nu are nimic de mutat, pentru
+că fiecare cuvânt de pe el e scris de aplicație, nu de tine.
+
+De ce un mod separat, și nu „click = selectează, încă un click = editează
+textul” ca în PowerPoint: textul de pe pânză se editează în `<textarea>`-uri
+reale, iar o tragere de mouse care începe înăuntrul unui textarea selectează
+caractere — asta nu se poate repara din afară. Un comutator face mai mult
+decât un gest deștept care pierde.
+
+Pozițiile sunt în **inch**, aceeași unitate în care e construit fișierul, și
+se salvează împreună cu prezentarea (câmpul `boxes` din structura
+materialului). Se aplică pe loc și la **micșorarea automată a textului**: dacă
+îngustezi caseta de text, editorul arată imediat mărimea mai mică la care
+textul va fi scris în fișier. Aritmetica e în `frontend/src/slideArrange.ts`
+(funcții pure, cu teste — `npm run test:arrange`) și e verificată din nou pe
+server, în `pptx_builder.box_override`, pentru că structura materialului poate
+fi editată și de mână, iar ce e scris acolo nu a trecut prin nicio manetă.
+
+## Semnătura (numele tău pe materiale)
+
+**Setări → 🖋️ Semnătură** — o dată, și apoi fiecare material generat e semnat:
+
+| Câmp | Unde apare |
+| --- | --- |
+| Nume | Pe slide-ul de titlu și cel final, la finalul lecțiilor/poveștilor, și ca „Autor” în proprietățile fișierului `.pptx` |
+| Titlu / funcție | Înaintea numelui („Prof. înv. primar Maria Ionuț”) |
+| Școala | Pe un al doilea rând, mai mic, sub nume |
+| Formulare | Textul dinaintea numelui (implicit „Material realizat de”) |
+| Pe prezentări / Pe lecții și povești | Comutatoare separate — o prezentare arătată clasei vrea o semnătură, o fișă de lucru pe care scriu copiii de obicei nu |
+
+Numele gol = **nicio semnătură, nicăieri** — o instalare nouă arată exact ca
+înainte ca asta să existe, iar completarea numelui e singurul pas necesar.
+Panoul arată semnătura **așa cum va fi scrisă**, asamblată de server
+(`services/signature.py`), nu cele trei câmpuri separat: regulile după care se
+leagă în una sau două linii nu se văd din formular.
+
+Pe lecții și povești semnătura e pusă în text *înainte* să ajungă în editor,
+nu la salvare — deci o vezi, și dacă o ștergi de acolo înainte să salvezi, nu
+e pusă înapoi.
 
 ## Siguranța conținutului
 

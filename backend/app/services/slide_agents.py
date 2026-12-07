@@ -420,7 +420,7 @@ async def run_slide_agent(
     async with gate:
         try:
             written = await _write(ctx, brief, note_from_writer, slide_trace)
-            heading = str(written.get("heading") or brief.heading).strip() or brief.heading
+            heading = markdown_outline.clean_heading(written.get("heading")) or brief.heading
             bullets = _as_lines(written.get("bullets"), limit=int(ctx.deck["bullets_max"]) + 2)
             if note_from_writer:
                 notes = str(written.get("note") or "").strip()
@@ -444,7 +444,7 @@ async def run_slide_agent(
                 new_bullets = _as_lines(reviewed.get("bullets"), limit=int(ctx.deck["bullets_max"]) + 2)
                 if new_bullets:
                     bullets = new_bullets
-                    heading = str(reviewed.get("heading") or heading).strip() or heading
+                    heading = markdown_outline.clean_heading(reviewed.get("heading")) or heading
                 fixes = _as_lines(reviewed.get("fixes"), limit=6)
                 note_step("review", "ok", "fără corecturi" if reviewed.get("ok") else f"{len(fixes)} corecturi")
             except AgentError as exc:

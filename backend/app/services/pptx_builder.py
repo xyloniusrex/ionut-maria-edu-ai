@@ -24,6 +24,7 @@ from . import markdown_outline
 from . import pptx_theme as theme_mod
 from . import python_sandbox
 from . import settings_store
+from . import signature
 from . import text_fit
 
 SLIDE_W_IN = 13.333
@@ -49,6 +50,9 @@ LAYOUT = {
         "title": {"x": 0.9, "y": 1.6, "w": 7.6, "h": 2.55, "size_pt": 44},
         "rule": {"x": 0.95, "y": 4.35, "w": 1.6, "h_pt": 5.0},
         "subtitle": {"x": 0.9, "y": 4.6, "w": 7.6, "h": 1.6, "size_pt": 22},
+        # Below the subtitle band and clear of the hero panel's left edge
+        # (13.333 - 4.6 = 8.73"), so a long school name has room to wrap.
+        "signature": {"x": 0.9, "y": 6.35, "w": 7.6, "h": 0.75, "size_pt": 13},
     },
     "content": {
         "header": {"h": 1.35, "size_pt": 28, "pad_x": 0.6, "pad_right": 1.2},
@@ -69,6 +73,7 @@ LAYOUT = {
         "badge": {"size": 2.2, "y": 1.2},
         "title": {"x": 1.5, "y": 4.0, "w": 10.3, "h": 1.1, "size_pt": 40},
         "subtitle": {"x": 1.5, "y": 5.1, "w": 10.3, "h": 0.9, "size_pt": 18},
+        "signature": {"x": 1.5, "y": 6.1, "w": 10.3, "h": 0.7, "size_pt": 13},
     },
 }
 
@@ -83,6 +88,75 @@ _DECK: ContextVar[dict] = ContextVar("deck_style", default=settings_store.DECK_D
 
 def _deck() -> dict:
     return _DECK.get()
+
+
+# The smallest rectangle a teacher can drag an element down to, in inches.
+# Below this a box holds no readable line even at `min_size_pt`, and a
+# zero-sized shape is one nobody can grab again to make bigger.
+MIN_BOX_IN = 0.5
+
+
+def box_override(raw, default: dict) -> dict:
+    """One rectangle the teacher moved or resized in the editor, clamped
+    onto the slide — `{x, y, w, h}` in inches, and only those four keys
+    (`default` may be a LAYOUT entry carrying `size_pt` alongside them).
+
+    Re-clamped here rather than trusted from the request. The editor's own
+    drag handles already keep every box on the slide, but the editor also
+    hands over the artifact's raw JSON for editing — by hand, and by the
+    follow-up agent — and neither of those goes through a drag handle. A
+    field that isn't a usable number falls back to the house-style default
+    for it, which is what makes a partial override ("just move it left") a
+    legal thing to write."""
+    box = {key: float(default[key]) for key in ("x", "y", "w", "h")}
+    if isinstance(raw, dict):
+        for key in box:
+            if key not in raw:
+                continue
+            try:
+                box[key] = float(raw[key])
+            except (TypeError, ValueError):
+                continue
+    box["w"] = max(MIN_BOX_IN, min(SLIDE_W_IN, box["w"]))
+    box["h"] = max(MIN_BOX_IN, min(SLIDE_H_IN, box["h"]))
+    box["x"] = max(0.0, min(SLIDE_W_IN - box["w"], box["x"]))
+    box["y"] = max(0.0, min(SLIDE_H_IN - box["h"], box["y"]))
+    return {key: round(value, 3) for key, value in box.items()}
+
+
+def boxes_of(source: dict) -> dict:
+    """The `boxes` map on an outline or one of its slides, or `{}`.
+
+    Absent on everything the model produces: a generated deck uses the
+    house-style geometry, and this only appears once a teacher has
+    dragged something. That is why every read of it is defensive — most
+    decks never have one."""
+    boxes = source.get("boxes")
+    return boxes if isinstance(boxes, dict) else {}
+
+
+def _signature_block(slide, spec: dict, rgb, alignment) -> None:
+    """The teacher's credit line, when one is configured (see
+    `services/signature.py`).
+
+    A plain textbox, not a placeholder: the Title Slide layout carries a
+    Title and a Subtitle, and a signature is neither — routing it through
+    one would make it show up in PowerPoint's Outline view as part of the
+    deck's content, and would cost the subtitle its own box."""
+    lines = signature.deck_lines()
+    if not lines:
+        return
+    box = slide.shapes.add_textbox(
+        Inches(spec["x"]), Inches(spec["y"]), Inches(spec["w"]), Inches(spec["h"])
+    )
+    frame = box.text_frame
+    frame.word_wrap = True
+    for i, line in enumerate(lines):
+        paragraph = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
+        paragraph.alignment = alignment
+        # The school line is set a point smaller than the name line: it is
+        # context, and reading as a second title competes with the real one.
+        _set_run(paragraph.add_run(), line, spec["size_pt"] - (0 if i == 0 else 1), rgb)
 
 
 def _font() -> str:
@@ -241,7 +315,11 @@ def _title_slide(prs, outline: dict, theme) -> None:
     _corner_blob(slide, Inches(1.1), Inches(6.5), Inches(1.1), theme_mod.tint(theme.primary, 0.06))
     _add_hero_picture(slide, theme)
 
-    text_width = Inches(cover["title"]["w"])
+    # Where the two text boxes actually are: the house-style rectangle,
+    # unless this deck was rearranged in the editor.
+    boxes = boxes_of(outline)
+    title_box = box_override(boxes.get("title"), cover["title"])
+    subtitle_box = box_override(boxes.get("subtitle"), cover["subtitle"])
 
     if theme.motif != "general":
         chip_w = cover_chip_width_in(theme.label)
@@ -264,12 +342,12 @@ def _title_slide(prs, outline: dict, theme) -> None:
 
     title = outline.get("title", "Prezentare")
     title_pt = text_fit.fit_heading_size(
-        markdown_outline.plain_text(title), cover["title"]["w"], cover["title"]["h"],
+        markdown_outline.plain_text(title), title_box["w"], title_box["h"],
         cover["title"]["size_pt"], _font(), min_pt=26,
     )
     title_ph = slide.placeholders[0]
     title_ph.left, title_ph.top, title_ph.width, title_ph.height = (
-        Inches(cover["title"]["x"]), Inches(cover["title"]["y"]), text_width, Inches(cover["title"]["h"])
+        Inches(title_box["x"]), Inches(title_box["y"]), Inches(title_box["w"]), Inches(title_box["h"])
     )
     title_tf = title_ph.text_frame
     title_tf.word_wrap = True
@@ -287,21 +365,25 @@ def _title_slide(prs, outline: dict, theme) -> None:
 
     subtitle = outline.get("subtitle", "")
     sub_pt = text_fit.fit_heading_size(
-        markdown_outline.plain_text(subtitle), cover["subtitle"]["w"], cover["subtitle"]["h"],
+        markdown_outline.plain_text(subtitle), subtitle_box["w"], subtitle_box["h"],
         cover["subtitle"]["size_pt"], _font(), min_pt=14,
     )
     subtitle_ph = slide.placeholders[1]
     subtitle_ph.left, subtitle_ph.top, subtitle_ph.width, subtitle_ph.height = (
-        Inches(cover["subtitle"]["x"]),
-        Inches(cover["subtitle"]["y"]),
-        text_width,
-        Inches(cover["subtitle"]["h"]),
+        Inches(subtitle_box["x"]),
+        Inches(subtitle_box["y"]),
+        Inches(subtitle_box["w"]),
+        Inches(subtitle_box["h"]),
     )
     sub_tf = subtitle_ph.text_frame
     sub_tf.word_wrap = True
     sp = sub_tf.paragraphs[0]
     sp.alignment = PP_ALIGN.LEFT
     _rich_paragraph(sp, subtitle, sub_pt, theme_mod.tint(theme.accent, 0.3))
+
+    _signature_block(
+        slide, cover["signature"], theme_mod.tint(theme.primary, 0.78), PP_ALIGN.LEFT
+    )
 
 
 def _footer(slide, theme, index, total):
@@ -327,18 +409,25 @@ def _footer(slide, theme, index, total):
     dot.shadow.inherit = False
 
 
-def content_body_box(has_diagram: bool) -> dict:
+def content_body_box(has_diagram: bool, override=None) -> dict:
     """The body placeholder's rectangle, in inches — the one piece of
     content-slide geometry that depends on whether the slide got a
     diagram. Shared with `fit_slide` so the size the editor previews and
-    the size written into the file are computed from the same box."""
+    the size written into the file are computed from the same box.
+
+    `override` is this slide's own `boxes["body"]`, present only once the
+    teacher has dragged it. It replaces the house-style rectangle rather
+    than adjusting it, and the autofit runs against whatever comes out —
+    so dragging a box narrower immediately shrinks the text that has to
+    fit inside it, in the editor and in the file alike."""
     body = LAYOUT["content"]["body"]
-    return {
+    default = {
         "x": body["x"],
         "y": body["y"],
         "w": body["w_split"] if has_diagram else body["w_full"],
         "h": body["h"],
     }
+    return box_override(override, default)
 
 
 def fit_slide(item: dict, deck: dict, has_diagram: bool) -> dict:
@@ -354,7 +443,7 @@ def fit_slide(item: dict, deck: dict, has_diagram: bool) -> dict:
     content = LAYOUT["content"]
     font = deck.get("font") or settings_store.DECK_DEFAULTS["font"]
     header = content["header"]
-    box = content_body_box(has_diagram)
+    box = content_body_box(has_diagram, boxes_of(item).get("body"))
     bullets = [markdown_outline.plain_text(b) for b in item.get("bullets", [])]
 
     heading_pt = text_fit.fit_heading_size(
@@ -443,7 +532,7 @@ def _content_slide(prs, item: dict, theme, index: int, total: int, diagram_png: 
         _rich_paragraph(p, bullet, fit["body_pt"], theme.dark)
 
     if diagram_png:
-        diagram = content["diagram"]
+        diagram = box_override(boxes_of(item).get("diagram"), content["diagram"])
         _add_diagram_picture(
             slide, diagram_png, Inches(diagram["x"]), Inches(diagram["y"]),
             Inches(diagram["w"]), Inches(diagram["h"]),
@@ -491,6 +580,10 @@ def _closing_slide(prs, outline: dict, theme) -> None:
     sp.alignment = PP_ALIGN.CENTER
     _rich_paragraph(sp, subtitle, sub_pt, theme_mod.tint(theme.accent, 0.2))
 
+    _signature_block(
+        slide, closing["signature"], theme_mod.tint(theme.primary, 0.78), PP_ALIGN.CENTER
+    )
+
 
 def build_presentation(
     outline: dict,
@@ -537,6 +630,17 @@ def _build(outline: dict, diagram_images, deck: dict) -> bytes:
 
     if deck["include_closing_slide"]:
         _closing_slide(prs, outline, theme)
+
+    # PowerPoint's own Author/Title fields, which is where Windows'
+    # file properties and every "who made this?" dialog look — the
+    # signature on the cover is for the people in the room, this is for
+    # the file itself.
+    author = signature.display_name()
+    if author:
+        prs.core_properties.author = author
+        prs.core_properties.last_modified_by = author
+    if title:
+        prs.core_properties.title = markdown_outline.plain_text(title)
 
     buf = io.BytesIO()
     prs.save(buf)
@@ -594,4 +698,11 @@ def layout_manifest(deck: dict, theme=None) -> dict:
         "bullets_max": int(deck["bullets_max"]),
         "slides_min": int(deck["slides_min"]),
         "slides_max": int(deck["slides_max"]),
+        # The credit line as it will actually be written (empty when no
+        # name is configured, or when decks are unsigned), so the editor's
+        # canvas shows it instead of the teacher finding out from the file.
+        "signature": signature.deck_lines(),
+        # The drag handles' own floor, so the editor cannot let a box be
+        # dragged to a size `box_override` would then clamp back.
+        "min_box_in": MIN_BOX_IN,
     }

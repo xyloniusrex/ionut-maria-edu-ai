@@ -64,6 +64,25 @@ def extract_markdown(raw_text: str) -> str:
     return cleaned
 
 
+# Markdown syntax that only means something at the start of a *document*
+# line: heading markers and list markers.
+_LEADING_MARKS_RE = re.compile(r"^(?:#{1,6}\s*|[-*+]\s+|\d+[.)]\s+)+")
+
+
+def clean_heading(text) -> str:
+    """A heading as a model handed it over, with Markdown syntax it had no
+    business including stripped off.
+
+    Measured in a real deck: a slide writer returned the JSON string
+    "## Creioanele noastre prietenoase" for its `heading` field. The "##"
+    belongs to the Markdown document the *plan* is written in; the writer
+    was filling a structured field, where it means nothing — and it went
+    into the .pptx verbatim, as a visible "## " on the slide. Cheap to
+    strip, and there is no legitimate heading that starts with one."""
+    cleaned = _LEADING_MARKS_RE.sub("", str(text or "").strip())
+    return " ".join(cleaned.split())
+
+
 def extract_outline(text: str) -> dict:
     """Parses a Markdown document shaped like:
 

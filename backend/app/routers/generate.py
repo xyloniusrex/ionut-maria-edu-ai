@@ -1,7 +1,7 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
@@ -12,13 +12,16 @@ from ..errors import (
     E_EMPTY_RESPONSE,
     E_IDLE_TIMEOUT,
     E_POST_PROCESS_TIMEOUT,
+    E_REFINE_OFF,
+    E_REFINE_PARSE,
+    E_REFINE_UNSUPPORTED,
     E_SAVE_FAILED,
     E_UNKNOWN,
     E_UPSTREAM_ERROR,
     HarnessError,
 )
 from ..nvidia_client import get_async_client
-from ..services import agents, memories, prompts, quiz_player, settings_store, storage
+from ..services import agents, memories, prompts, quiz_player, refine, settings_store, storage
 from ..services import style_options, subjects
 from ..services.catalog import supports_tools
 from ..skills.base import GenerationContext
@@ -68,6 +71,10 @@ class GenerateRequest(BaseModel):
     tone: Optional[str] = None
     length: Optional[str] = None
     detail: Optional[str] = None
+    # An exact number of slides for this one generation, overriding the
+    # house style's range (Setări → Prezentări). None means "use the
+    # range", which is what every non-presentation skill always sends.
+    slide_count: Optional[int] = Field(default=None, ge=1, le=30)
 
     _validate_content_type = field_validator("content_type")(_validate_content_type)
     _default_model = field_validator("model")(_default_model_if_blank)
@@ -76,6 +83,62 @@ class GenerateRequest(BaseModel):
         return style_options.resolve(
             {"tone": self.tone, "length": self.length, "detail": self.detail}, subject.style
         )
+
+    def deck(self, subject: subjects.ResolvedSubject) -> dict:
+        """The house style this generation renders with: the subject's
+        effective deck, with an exact slide count pinned over its range
+        when the sidebar asked for one.
+
+        Pinned by collapsing the range rather than by adding a third
+        field, because `slides_min`/`slides_max` is what every reader
+        downstream already consults — the architect's prompt, the plan
+        parser's cap, the editor's "N slide-uri (stil: X–Y)" line. One
+        exact count is simply the range where both ends agree, and
+        `coerce_deck` re-validates it like any other stored value."""
+        deck = subjects.effective_deck(subject)
+        if self.slide_count:
+            deck = settings_store.coerce_deck(
+                {**deck, "slides_min": self.slide_count, "slides_max": self.slide_count}
+            )
+        return deck
+
+
+class RefineRequest(BaseModel):
+    """One follow-up on material that already exists.
+
+    `artifact` is the editor's current state in the same envelope
+    `/api/save-edit` takes — `{"outline": ...}`, `{"quiz": ...}`,
+    `{"text": ...}`, `{"source": ...}` — so the editor hands the identical
+    object to both endpoints and a revised artifact is saved by exactly
+    the code path a hand-edited one is.
+
+    No tone/length/detail: a follow-up is an instruction about *this*
+    material, and the writing style it was generated with is already in
+    the material itself. The saved defaults still reach the model through
+    the system prompt."""
+
+    model: str = Field(default="")
+    grade: int = Field(ge=0, le=4)
+    subject: str
+    subject_id: Optional[str] = None
+    topic: str = ""
+    content_type: str
+    instruction: str
+    artifact: dict = Field(default_factory=dict)
+    # Earlier instructions from this editing session, oldest first — see
+    # services/refine.HISTORY_LIMIT for why only the instructions travel
+    # and not the artifacts they produced.
+    history: List[str] = Field(default_factory=list)
+
+    _validate_content_type = field_validator("content_type")(_validate_content_type)
+    _default_model = field_validator("model")(_default_model_if_blank)
+
+    @field_validator("instruction")
+    @classmethod
+    def _instruction_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Scrie ce vrei să modific.")
+        return v.strip()
 
 
 class SaveEditRequest(BaseModel):
@@ -207,6 +270,96 @@ POLL_SECONDS = 0.25
 EMPTY_RESPONSE_ATTEMPTS = 2
 
 
+def _attempt_models(model: str) -> List[str]:
+    """Which model each attempt of a streamed call uses.
+
+    A reasoning model can spend its whole token budget on hidden
+    "thinking" and never reach an answer — measured directly against the
+    catalog default on the `prezentare` prompt, which produced 17.5k
+    characters of reasoning and zero content on one run and answered
+    normally on the next. That is the literal meaning of "sometimes it
+    doesn't load", and a plain retry is the honest fix for it: nothing
+    about the request was wrong, the model just didn't finish.
+
+    The last attempt switches to the model measured reliable for bounded
+    calls, exactly as a subagent's does (see `services/agents.call`).
+    Before that existed, the streamed call was the only call in the
+    harness without the fallback — and it is the one that matters most,
+    since nothing downstream runs without it. Measured: the catalog
+    default returned the tool-call arguments `"{}"` for the quiz plan on
+    both attempts, so the whole generation failed on a model that answers
+    other prompts fine."""
+    models = [model] * EMPTY_RESPONSE_ATTEMPTS
+    if settings_store.get_agent_settings()["fallback_model"] and model != agents.STRUCTURED:
+        models[-1] = agents.STRUCTURED
+    return models
+
+
+async def _streamed_call(
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    max_tokens: int,
+    tool: Optional[dict],
+    idle_timeout: float,
+    accept: Optional[Callable[[str], bool]] = None,
+):
+    """Runs one streamed model call, with retries, and reports it.
+
+    Yields NDJSON event bytes for everything the UI shows while the call
+    is in flight (`generating`, `thinking`, `delta`, `retrying`) and then,
+    exactly once, the raw answer as a `str` — the same "bytes pass
+    straight through, the single non-bytes item is the result" convention
+    `_finalize_with_progress` below uses.
+
+    Shared by the two endpoints that stream a model call: generating
+    material from a topic, and revising material that already exists. The
+    retry/fallback behaviour is identical for both and lives here once.
+
+    `accept` extends "was there an answer at all?" to "was the answer
+    usable?", for a caller that can tell cheaply. The refine endpoint
+    passes one, because its whole answer is a single structured artifact
+    and parsing it is the only way to know: measured against the live
+    endpoint, a run that burned 23k tokens of hidden reasoning returned
+    JSON with no slides in it, and the identical request answered
+    correctly on the next attempt — the same failure the empty-response
+    retry exists for, wearing a different hat. Generation passes none: its
+    parse happens inside `finalize`, tens of model calls later, and
+    retrying from here would mean re-running the whole pipeline."""
+    models = _attempt_models(model)
+    raw_text = ""
+    for attempt, attempt_model in enumerate(models):
+        if attempt > 0:
+            yield _ndjson(
+                {
+                    "phase": "retrying",
+                    "attempt": attempt + 1,
+                    "of": len(models),
+                    "model": attempt_model,
+                    "fallback": attempt_model != model,
+                }
+            )
+        raw_text = ""
+        yield _ndjson({"phase": "generating"})
+        # A tool call is forced only on models empirically verified to
+        # handle one (see services/catalog.supports_tools); everything
+        # else runs the free-text path and is parsed out of prose.
+        wanted = tool if (tool and supports_tools(attempt_model)) else None
+        chat = _stream_chat(
+            attempt_model, system_prompt, user_prompt, temperature, max_tokens, tool=wanted
+        )
+        async for kind, text in _with_idle_timeout(chat, idle_timeout):
+            if kind == "reasoning":
+                yield _ndjson({"phase": "thinking", "text": text})
+            else:
+                raw_text += text
+                yield _ndjson({"phase": "delta", "text": text})
+        if _has_content(raw_text) and (accept is None or accept(raw_text)):
+            break
+    yield raw_text
+
+
 async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, queue: asyncio.Queue, budget: float):
     """Runs `skill.finalize` while forwarding everything the agents report
     plus a `processing` heartbeat, then yields the FinalizeResult itself.
@@ -296,7 +449,7 @@ async def generate_stream(req: GenerateRequest):
                 grade=req.grade,
                 topic=req.topic,
                 subject=subject,
-                deck=subjects.effective_deck(subject),
+                deck=req.deck(subject),
                 model=main["model"],
                 requested_model=req.model,
                 system_prompt=system_prompt,
@@ -322,61 +475,20 @@ async def generate_stream(req: GenerateRequest):
                 }
             )
 
-            # A reasoning model can spend its whole token budget on hidden
-            # "thinking" and never reach an answer — measured directly
-            # against the catalog default on the `prezentare` prompt,
-            # which produced 17.5k characters of reasoning and zero
-            # content on one run and answered normally on the next. That
-            # is the literal meaning of "sometimes it doesn't load", and
-            # a plain retry is the honest fix for it: nothing about the
-            # request was wrong, the model just didn't finish.
-            # The plan call was the only call in the harness without the
-            # subagents' model fallback (see services/agents.call), and it
-            # is the one that matters most: nothing downstream runs without
-            # it. Measured — the catalog default returned the tool-call
-            # arguments `"{}"` for the quiz plan on both attempts, so the
-            # whole generation failed on a model that answers other
-            # prompts fine. The last attempt now switches to the model
-            # measured reliable for bounded calls, exactly as a subagent's
-            # does.
-            attempt_models = [main["model"]] * EMPTY_RESPONSE_ATTEMPTS
-            if (
-                settings_store.get_agent_settings()["fallback_model"]
-                and main["model"] != agents.STRUCTURED
-            ):
-                attempt_models[-1] = agents.STRUCTURED
-
             raw_text = ""
-            for attempt, attempt_model in enumerate(attempt_models):
-                if attempt > 0:
-                    yield _ndjson(
-                        {
-                            "phase": "retrying",
-                            "attempt": attempt + 1,
-                            "of": len(attempt_models),
-                            "model": attempt_model,
-                            "fallback": attempt_model != main["model"],
-                        }
-                    )
-                raw_text = ""
-                yield _ndjson({"phase": "generating"})
-                tool = wanted_tool if (wanted_tool and supports_tools(attempt_model)) else None
-                chat = _stream_chat(
-                    attempt_model,
-                    system_prompt,
-                    user_prompt,
-                    main["temperature"],
-                    main["max_tokens"],
-                    tool=tool,
-                )
-                async for kind, text in _with_idle_timeout(chat, idle_timeout):
-                    if kind == "reasoning":
-                        yield _ndjson({"phase": "thinking", "text": text})
-                    else:
-                        raw_text += text
-                        yield _ndjson({"phase": "delta", "text": text})
-                if _has_content(raw_text):
-                    break
+            async for event in _streamed_call(
+                main["model"],
+                system_prompt,
+                user_prompt,
+                main["temperature"],
+                main["max_tokens"],
+                wanted_tool,
+                idle_timeout,
+            ):
+                if isinstance(event, bytes):
+                    yield event
+                else:
+                    raw_text = event
 
             if not _has_content(raw_text):
                 yield _ndjson({"phase": "error", **HarnessError(E_EMPTY_RESPONSE).to_dict()})
@@ -452,6 +564,114 @@ async def generate_stream(req: GenerateRequest):
         except HarnessError as exc:
             yield _ndjson({"phase": "error", **exc.to_dict()})
         except Exception as exc:  # noqa: BLE001 — surfaced to the UI as a structured E_UPSTREAM_ERROR
+            yield _ndjson({"phase": "error", **HarnessError(E_UPSTREAM_ERROR, detail=str(exc)).to_dict()})
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
+
+
+@router.post("/api/refine/stream")
+async def refine_stream(req: RefineRequest):
+    """Revise the material the teacher is looking at, from one sentence.
+
+    Streams the same NDJSON phases a generation does (so the editor can
+    reuse the thinking/progress UI it already has) and ends with a `done`
+    event carrying the *new artifact* rather than a saved file. Saving
+    stays the teacher's next action: nothing on disk changes until they
+    press the editor's own save button, which means a follow-up that got
+    it wrong costs nothing but a re-read."""
+
+    async def events():
+        try:
+            yield _ndjson({"phase": "connecting"})
+            spec = refine.spec(req.content_type)
+            if spec is None:
+                raise HarnessError(E_REFINE_UNSUPPORTED, detail=req.content_type)
+
+            config = agents.resolve(refine.ROLE, req.model)
+            if not config.enabled:
+                raise HarnessError(E_REFINE_OFF)
+
+            subject = subjects.resolve(req.subject_id, req.subject)
+            options = style_options.resolve({}, subject.style)
+            system_prompt = _system_prompt(req.grade, subject, options, req.content_type)
+            user_prompt = refine.user_prompt(
+                spec, req.artifact, req.instruction, req.history, req.topic
+            )
+
+            yield _ndjson(
+                {
+                    "phase": "pipeline",
+                    "enabled": True,
+                    "skill": req.content_type,
+                    "subject": {"id": subject.id, "label": subject.label},
+                    "model": config.model,
+                    "stage": "refine",
+                }
+            )
+
+            # Parsed inside the retry loop rather than after it, so an
+            # answer that came back unreadable gets the second attempt
+            # (and the fallback model) instead of costing the teacher the
+            # whole request — see `_streamed_call`'s `accept`.
+            parsed: Optional[dict] = None
+            parse_error = ""
+
+            def accept(raw: str) -> bool:
+                nonlocal parsed, parse_error
+                try:
+                    parsed = spec.parse(raw, req.artifact)
+                    return True
+                except ValueError as exc:  # RefineError and anything json raises
+                    parse_error = str(exc)
+                    return False
+
+            raw_text = ""
+            async for event in _streamed_call(
+                config.model,
+                system_prompt,
+                user_prompt,
+                config.temperature,
+                config.max_tokens,
+                spec.tool,
+                settings_store.get_model_timeout_seconds(),
+                accept=accept,
+            ):
+                if isinstance(event, bytes):
+                    yield event
+                else:
+                    raw_text = event
+
+            if parsed is None:
+                # Two different failures, and the teacher can act on the
+                # difference: nothing came back at all, or something came
+                # back that wasn't the material.
+                spec_error = E_EMPTY_RESPONSE if not _has_content(raw_text) else E_REFINE_PARSE
+                detail = parse_error if spec_error is E_REFINE_PARSE else None
+                yield _ndjson({"phase": "error", **HarnessError(spec_error, detail=detail).to_dict()})
+                return
+
+            result = parsed
+            summary = result.pop("summary", [])
+            yield _ndjson(
+                {
+                    "phase": "done",
+                    # The revised artifact, in the save-edit envelope.
+                    "artifact": result,
+                    # What the model says it changed, so the teacher has
+                    # something to check against without re-reading the
+                    # whole deck.
+                    "summary": summary,
+                    "model": config.model,
+                }
+            )
+        except asyncio.CancelledError:
+            raise
+        except asyncio.TimeoutError:
+            timeout_s = settings_store.get_model_timeout_seconds()
+            yield _ndjson({"phase": "error", **HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s").to_dict()})
+        except HarnessError as exc:
+            yield _ndjson({"phase": "error", **exc.to_dict()})
+        except Exception as exc:  # noqa: BLE001 — surfaced as a structured E_UPSTREAM_ERROR
             yield _ndjson({"phase": "error", **HarnessError(E_UPSTREAM_ERROR, detail=str(exc)).to_dict()})
 
     return StreamingResponse(events(), media_type="application/x-ndjson")

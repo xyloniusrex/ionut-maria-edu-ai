@@ -1,16 +1,24 @@
 import { useState } from "react";
 
-import { saveEdit } from "../../api";
+import { RefineContext, saveEdit } from "../../api";
 import ExportActions from "../ExportActions";
+import FollowUpPanel from "../FollowUpPanel";
 
 interface Props {
   source: string;
   gifDataUri: string;
+  refineContext: RefineContext | null;
   savedPath: string | null;
   displayPath: string | null;
 }
 
-export default function AnimationEditor({ source, gifDataUri, savedPath, displayPath }: Props) {
+export default function AnimationEditor({
+  source,
+  gifDataUri,
+  refineContext,
+  savedPath,
+  displayPath,
+}: Props) {
   const [code, setCode] = useState(source);
   const [gif, setGif] = useState(gifDataUri);
   const [path, setPath] = useState(savedPath);
@@ -68,6 +76,22 @@ export default function AnimationEditor({ source, gifDataUri, savedPath, display
           </div>
         </div>
       </div>
+      <FollowUpPanel
+        context={refineContext}
+        artifact={() => ({ source: code })}
+        onApply={(artifact) => {
+          // Only the code changes here — the GIF is whatever the sandbox
+          // last produced, and stays the old one until "Regenerează
+          // animația" runs the new code. Saying so beats showing a
+          // preview that silently belongs to the previous version.
+          if (typeof artifact.source === "string") {
+            setCode(artifact.source);
+            setStatus("Codul a fost modificat. Apasă „Regenerează animația” ca să vezi noul GIF.");
+          }
+        }}
+        placeholder="Ex: fă animația mai lentă · schimbă culorile în verde · adaugă un al patrulea pas"
+      />
+
       <ExportActions artifact={{ path, displayPath: display, kind: "animation" }} status={status} />
     </div>
   );

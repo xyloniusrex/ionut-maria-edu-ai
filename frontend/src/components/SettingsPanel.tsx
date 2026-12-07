@@ -9,6 +9,7 @@ import FilesSection from "./settings/FilesSection";
 import MemoriesSection from "./settings/MemoriesSection";
 import PedagogySection from "./settings/PedagogySection";
 import ProviderSection from "./settings/ProviderSection";
+import SignatureSection from "./settings/SignatureSection";
 import { SectionProps } from "./settings/common";
 import SubjectsSection from "./settings/SubjectsSection";
 import TerminalSection from "./settings/TerminalSection";
@@ -57,6 +58,13 @@ const GROUPS: Group[] = [
     emoji: "✍️",
     keywords: "prompt personalizat stil ton lungime detaliu valori implicite emoji rime",
     render: (props) => <PedagogySection {...props} />,
+  },
+  {
+    id: "signature",
+    label: "Semnătură",
+    emoji: "🖋️",
+    keywords: "semnatura nume autor profesor scoala titlu functie semnat credit",
+    render: (props) => <SignatureSection {...props} />,
   },
   {
     id: "subjects",

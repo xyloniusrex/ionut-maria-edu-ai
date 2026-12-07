@@ -56,6 +56,7 @@ _SECTIONS = (
     "provider",
     "pedagogy",
     "save",
+    "author",
     "deck",
     "text",
     "quiz",
@@ -85,6 +86,7 @@ def _empty() -> dict:
         "provider": {},
         "pedagogy": {},
         "save": {},
+        "author": {},
         "deck": {},
         "text": {},
         "quiz": {},
@@ -628,6 +630,62 @@ def update_terminal_settings(patch: dict) -> dict:
     if allowed:
         update_section("terminal", allowed)
     return get_terminal_settings()
+
+
+# --- author section: who signs the material ---------------------------
+
+# The teacher's own name, stamped on what the harness produces. Not part
+# of `deck` on purpose — see services/signature.py for why, and for the
+# formatting every caller shares.
+#
+# Both switches default to True while `name` defaults to "": an empty name
+# signs nothing at all (`signature.lines()` returns []), so a fresh
+# install behaves exactly as it did before this section existed, and
+# filling in the name is the only step needed to turn it on.
+AUTHOR_DEFAULTS = {
+    "name": "",
+    "title": "",  # "Prof. înv. primar", "Educatoare", ...
+    "school": "",
+    "prefix": "Material realizat de",
+    "sign_decks": True,
+    "sign_texts": True,
+}
+
+# Long enough for "Prof. înv. primar" plus a double-barrelled name and a
+# full school name; short enough that none of them can push the cover
+# slide's signature line onto a second row.
+_AUTHOR_MAX_LEN = 120
+
+
+def _coerce_author_text(value, default: str) -> str:
+    """One signature field. Newlines are collapsed rather than rejected:
+    the three fields are each rendered as part of a single line, and a
+    pasted name with a stray newline in it should sign correctly, not
+    break the layout."""
+    if not isinstance(value, str):
+        return default
+    return " ".join(value.split())[:_AUTHOR_MAX_LEN]
+
+
+def get_author_settings() -> dict:
+    stored = get_section("author")
+    result = dict(AUTHOR_DEFAULTS)
+    for key, default in AUTHOR_DEFAULTS.items():
+        if key not in stored:
+            continue
+        value = stored[key]
+        if isinstance(default, bool):
+            result[key] = _coerce_bool(value, default)
+        else:
+            result[key] = _coerce_author_text(value, default)
+    return result
+
+
+def update_author_settings(patch: dict) -> dict:
+    allowed = {k: v for k, v in patch.items() if k in AUTHOR_DEFAULTS}
+    if allowed:
+        update_section("author", allowed)
+    return get_author_settings()
 
 
 # --- text section: the house style for lecție/poveste ------------------
