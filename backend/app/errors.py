@@ -169,6 +169,59 @@ E_PLUGIN_UPSTREAM_ERROR = ErrorSpec(
     how="Verifică datele plugin-ului din Setări (token, repo, branch) și încearcă din nou.",
 )
 
+E_STREAM_TRUNCATED = ErrorSpec(
+    code="E_STREAM_TRUNCATED",
+    what="Legătura cu serverul s-a întrerupt în timpul generării, înainte de a primi rezultatul.",
+    why=(
+        "Serverul backend a repornit în timpul generării (se repornește singur la orice modificare "
+        "a codului din backend/app), containerul a fost oprit, sau rețeaua locală a picat."
+    ),
+    how=(
+        "Apasă din nou „Generează”. Dacă se repetă des, verifică fereastra în care rulează "
+        "„docker compose up” — o repornire a backend-ului apare acolo ca „Reloading...”."
+    ),
+)
+
+E_POST_PROCESS_TIMEOUT = ErrorSpec(
+    code="E_POST_PROCESS_TIMEOUT",
+    what="Materialul a fost generat, dar pasul de după generare (diagrame, desene, imagini) nu s-a mai terminat.",
+    why=(
+        "Subagentul de ilustrații a rămas blocat așteptând un răspuns de la NVIDIA care nu a mai venit — "
+        "acest pas rulează după ce textul e gata, deci generarea părea blocată pe „Se procesează”."
+    ),
+    how=(
+        "Încearcă din nou, sau oprește „Diagrame generate automat” / „Desene libere” din Setări "
+        "dacă se repetă — materialul se va genera fără ilustrații, dar mult mai repede."
+    ),
+)
+
+E_MEMORY_NOT_FOUND = ErrorSpec(
+    code="E_MEMORY_NOT_FOUND",
+    what="Memoria salvată nu mai există.",
+    why="A fost ștearsă între momentul în care pagina a citit lista și momentul salvării.",
+    how="Reîncarcă lista de memorii din Setări → Memorii salvate.",
+)
+
+E_MEMORY_EMPTY = ErrorSpec(
+    code="E_MEMORY_EMPTY",
+    what="O memorie are nevoie de un text.",
+    why="Câmpul textului a fost trimis gol.",
+    how="Scrie într-o propoziție ce trebuie ținut minte (ex: „Clasa are 24 de elevi”).",
+)
+
+E_SHELL_MISSING = ErrorSpec(
+    code="E_SHELL_MISSING",
+    what="Shell-ul cerut pentru terminal nu există în container.",
+    why=(
+        "Setările cer explicit fish, dar imaginea backend nu îl are instalat — se întâmplă "
+        "dacă imaginea a fost construită înainte ca fish să fie adăugat în Dockerfile."
+    ),
+    how=(
+        "Rulează „docker compose build backend” apoi „docker compose up -d”, sau pune shell-ul "
+        "pe „auto” în Setări → Terminal (atunci se folosește bash)."
+    ),
+)
+
 E_UNKNOWN = ErrorSpec(
     code="E_UNKNOWN",
     what="A apărut o eroare neprevăzută.",

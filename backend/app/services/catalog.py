@@ -40,6 +40,26 @@ So: treat `supports_tools: False` as "untested or failed," not
 "incapable," and re-run the probe before trusting either flag (see
 `.claude/skills/add-content-skill/SKILL.md` for a skill that uses a tool
 schema).
+
+A third property, deliberately NOT a flag here because it is a matter of
+degree rather than yes/no: how much of its token budget a reasoning model
+spends on hidden `reasoning_content` before it writes anything. Measured
+on the `prezentare` prompt (2026-12-04, 10240 max_tokens, forced tool
+call):
+
+  - `nvidia/nemotron-3.5-lightning-30b-a3b` — the catalog default — gave
+    17.5k characters of reasoning and first content only at t=62s on one
+    run, and on another consumed the entire budget thinking and returned
+    nothing at all (E_EMPTY_RESPONSE). Both runs, same prompt, same
+    settings.
+  - `nvidia/nemotron-3-ultra-550b-a55b` gave 0.9k characters of reasoning
+    and first content at t=5.7s, finishing in 43s.
+
+The forced tool call was added precisely to stop that spiral and does not
+reliably do so. `routers/generate.py` therefore retries once on an empty
+response (EMPTY_RESPONSE_ATTEMPTS) rather than surfacing a failure the
+teacher can do nothing about — but if presentations feel slow or flaky on
+the default model, Nemotron 3 Ultra is the measured-better choice for them.
 """
 
 # Responsive models first: the picker auto-selects the first entry, so a
@@ -51,9 +71,13 @@ CURATED_MODELS = [
     # measured as tool-capable on 2026-12-02, having previously been
     # recorded as failing or untested.
     {
+        # "prezentare" deliberately dropped from good_for on 2026-12-04:
+        # measured spending its whole token budget on hidden reasoning for
+        # that prompt (see the module docstring). Still the default and
+        # still fine for the shorter skills.
         "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "label": "Nemotron 3.5 Lightning — echilibrat și rapid",
-        "good_for": ["lectie", "poveste", "quiz", "prezentare", "animatie"],
+        "good_for": ["lectie", "poveste", "quiz", "animatie"],
         "supports_tools": True,
         "responsive": True,
     },

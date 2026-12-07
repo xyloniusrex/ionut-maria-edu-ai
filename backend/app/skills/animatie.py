@@ -1,6 +1,8 @@
 """Skill: short educational animation.
 
-The model only fills a small structured JSON spec (one of three templates);
+The one skill with no multi-agent pipeline, on purpose: its single call
+already produces nothing but a plan. The model only fills a small
+structured JSON spec (one of three templates);
 the actual matplotlib script is generated deterministically by
 `services.animation_templates`, then executed in the sandbox. This keeps
 animation quality independent of the chosen model's coding ability — the
@@ -16,7 +18,7 @@ from ..services.animation_templates import AnimationSpecError
 from ..services.json_extract import extract_json
 from ..services.prompts import grade_label
 from ..services.python_sandbox import SandboxError
-from .base import EditResult, FinalizeResult, Skill
+from .base import EditResult, FinalizeResult, GenerationContext, Skill
 from .registry import register
 
 _SANDBOX_CODE_BY_KEYWORD = (
@@ -39,10 +41,10 @@ def _sandbox_error(exc: SandboxError) -> HarnessError:
     return HarnessError(E_SANDBOX_FAILED, detail=message)
 
 
-def _prompt(grade: int, subject: str, topic: str) -> str:
+def _prompt(ctx: GenerationContext) -> str:
     return (
-        f'Creează o schemă (JSON) pentru o animație educațională scurtă despre "{topic}" '
-        f'(materia "{subject}"), potrivită pentru {grade_label(grade)}. '
+        f'Creează o schemă (JSON) pentru o animație educațională scurtă despre "{ctx.topic}" '
+        f'(materia "{ctx.subject.label}"), potrivită pentru {grade_label(ctx.grade)}. '
         "Nu scrii cod — alegi UNUL dintre aceste trei șabloane, pe cel mai potrivit "
         "pentru subiect, și completezi câmpurile lui:\n"
         '- "sequence": pentru procese/etape (ex: ciclul apei, anotimpurile, '
@@ -79,7 +81,7 @@ def _prompt(grade: int, subject: str, topic: str) -> str:
     )
 
 
-async def _finalize(raw_text: str) -> FinalizeResult:
+async def _finalize(raw_text: str, ctx: GenerationContext) -> FinalizeResult:
     try:
         spec = animation_templates.normalize_spec(extract_json(raw_text))
     except (ValueError, AnimationSpecError) as exc:
@@ -94,7 +96,16 @@ async def _finalize(raw_text: str) -> FinalizeResult:
     except SandboxError as exc:
         raise _sandbox_error(exc) from exc
     return FinalizeResult(
-        ui_result={"kind": "animation", "source": source, "gif_data_uri": python_sandbox.gif_data_uri(gif_bytes)},
+        ui_result={
+            "kind": "animation",
+            "source": source,
+            "gif_data_uri": python_sandbox.gif_data_uri(gif_bytes),
+            # No fan-out to report: this skill's single call *is* its plan
+            # (see the module docstring — the model fills a template spec
+            # and the drawing code is generated deterministically), so
+            # there is nothing for per-unit agents to do here.
+            "agents": {"pipeline": "single", "steps": []},
+        },
         save_bytes=gif_bytes,
     )
 

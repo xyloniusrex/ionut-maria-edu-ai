@@ -1,5 +1,8 @@
-export const API_BASE =
-  (import.meta as any).env?.VITE_BACKEND_URL || "http://localhost:8000";
+import type { FitMetrics, SlideFit } from "./slideFit";
+
+export type { FitMetrics, SlideFit };
+
+export const API_BASE = import.meta.env.VITE_BACKEND_URL || "http://localhost:8000";
 
 export interface ModelInfo {
   id: string;
@@ -100,12 +103,240 @@ function _throwForDetail(detail: any): never {
   throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
 }
 
+/** Mirrors `E_STREAM_TRUNCATED` in backend/app/errors.py. It lives here
+ * too because by the time it fires the connection to the server is
+ * already gone, so the server cannot be the one to describe it. */
+const STREAM_TRUNCATED: HarnessErrorInfo = {
+  code: "E_STREAM_TRUNCATED",
+  what: "Legătura cu serverul s-a întrerupt în timpul generării, înainte de a primi rezultatul.",
+  why:
+    "Serverul backend a repornit în timpul generării (se repornește singur la orice modificare " +
+    "a codului din backend/app), containerul a fost oprit, sau rețeaua locală a picat.",
+  how:
+    "Apasă din nou „Generează”. Dacă se repetă des, verifică fereastra în care rulează " +
+    "„docker compose up” — o repornire a backend-ului apare acolo ca „Reloading...”.",
+};
+
 export interface GenerateRequest {
   model: string;
   grade: number;
   subject: string;
+  // The subject profile's id (see backend/app/services/subjects.py). Sent
+  // alongside the human label, which the prompts still use; the server
+  // falls back to matching the label when this is absent.
+  subject_id?: string;
   topic: string;
   content_type: ContentType;
+  // The three writing options picked before generating. Omitted or unknown
+  // values fall back server-side to the teacher's saved defaults.
+  tone?: string;
+  length?: string;
+  detail?: string;
+}
+
+/** One of the pre-generation writing pickers (ton / lungime / detaliu).
+ * Server-driven (see backend/app/services/style_options.py), so adding a
+ * fourth group or another choice needs no frontend change. */
+export interface StyleGroup {
+  key: string;
+  label: string;
+  hint: string;
+  default: string;
+  choices: { value: string; label: string }[];
+}
+
+export interface StyleOptions {
+  groups: StyleGroup[];
+  defaults: Record<string, string>;
+}
+
+/** One school subject's profile: how the harness writes, illustrates and
+ * structures material for it. Server-driven (backend/app/services/
+ * subjects.py), so the picker, the prompts and the per-subject
+ * fine-tuning panel all read the same list. */
+export interface SubjectProfile {
+  id: string;
+  label: string;
+  emoji: string;
+  motif: string;
+  focus: string;
+  grades: number[];
+  writing_rules: string[];
+  vocabulary: string[];
+  avoid: string[];
+  visual_templates: string[];
+  slide_arc: string[];
+  example_hint: string;
+  allows_foreign_language: boolean;
+}
+
+/** The teacher's overrides for one subject. Every field's "unset" value
+ * means inherit: "" for text/select, [] for lists, 0 for the counts. */
+export interface SubjectOverrides {
+  enabled: boolean;
+  label: string;
+  extra_prompt: string;
+  rules_extra: string;
+  vocabulary_extra: string;
+  avoid_extra: string;
+  visual_templates: string[];
+  slide_arc: string[];
+  theme: string;
+  model: string;
+  tone: string;
+  length: string;
+  detail: string;
+  slides_min: number;
+  slides_max: number;
+  bullets_min: number;
+  bullets_max: number;
+}
+
+export interface SubjectsManifest {
+  subjects: SubjectProfile[];
+  overrides: Record<string, SubjectOverrides>;
+  override_defaults: SubjectOverrides;
+  visual_templates: { value: string; label: string }[];
+  slide_roles: { value: string; label: string }[];
+}
+
+/** One agent role: a distinct model call the harness makes, with its own
+ * tunable model/temperature/token budget. See backend/app/services/
+ * agents.py — "plan" is the streamed call, every other stage is a
+ * subagent of a per-slide / per-section / per-question agent. */
+export interface AgentRole {
+  id: string;
+  label: string;
+  description: string;
+  stage: "plan" | "write" | "visual" | "review";
+  skills: string[];
+  required: boolean;
+  defaults: { enabled: boolean; model: string; temperature: number; max_tokens: number };
+}
+
+export interface AgentRoleOverrides {
+  enabled?: boolean;
+  model?: string;
+  temperature?: number;
+  max_tokens?: number;
+}
+
+export interface PipelineSettings {
+  pipeline: boolean;
+  max_parallel: number;
+  retries: number;
+  // After the configured retries, try one last time on the model measured
+  // reliable for bounded calls — the fix for a reasoning model that
+  // returns an empty response every time with the same prompt.
+  fallback_model: boolean;
+  call_timeout_seconds: number;
+  post_process_timeout_seconds: number;
+  skills_off: string[];
+}
+
+export interface AgentsManifest {
+  roles: AgentRole[];
+  stored: Record<string, AgentRoleOverrides>;
+  pipeline: PipelineSettings;
+  pipeline_defaults: PipelineSettings;
+  plan_role_by_skill: Record<string, string>;
+  model_choices: { value: string; label: string }[];
+}
+
+/** One saved memory: a short fact about this class, injected into every
+ * generation it applies to. Empty scope fields mean "all". */
+export interface Memory {
+  id: string;
+  text: string;
+  subject: string;
+  grades: number[];
+  skills: string[];
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MemoriesSnapshot {
+  items: Memory[];
+  settings: { enabled: boolean; max_in_prompt: number };
+  stats: { total: number; enabled_count: number; applying: number; max_in_prompt: number };
+  limits: { max_text_len: number; max_items: number };
+}
+
+/** House style for the prose skills (lecție/poveste) — the deck
+ * section's counterpart. */
+export interface TextSettings {
+  sections_min: number;
+  sections_max: number;
+  words_min: number;
+  words_max: number;
+  include_recap: boolean;
+  include_question: boolean;
+  include_illustration: boolean;
+}
+
+export interface QuizSettings {
+  questions: number;
+  options: number;
+  include_explanations: boolean;
+  difficulty: string;
+}
+
+export interface TerminalSettings {
+  shell: string;
+  font_size: number;
+  seed_history: boolean;
+  show_memories: boolean;
+}
+
+export interface TerminalInfo {
+  settings: TerminalSettings;
+  available: string[];
+  effective: string;
+  warning: string | null;
+  greeting: string[];
+}
+
+/** What the agents did, as the result carries it back. One entry per
+ * slide / section / question, so the editor can show which units were
+ * corrected instead of the teacher having to guess. */
+export interface AgentReport {
+  pipeline: string;
+  slides?: { index: number; heading: string; steps: AgentStep[]; fixes: string[]; diagram: string | null }[];
+  sections?: { index: number; heading: string; role: string }[];
+  questions?: { index: number; target: string; difficulty: string }[];
+  steps?: AgentStep[];
+  fixes?: string[];
+  diagram_count?: number;
+  fix_count?: number;
+  shape?: string;
+}
+
+export interface AgentStep {
+  step: string;
+  status: string;
+  detail?: string;
+}
+
+/** A live agent event from the generation stream: which unit (agent) is
+ * doing which step, and how it went. */
+export interface AgentEvent {
+  agent: string;
+  label: string;
+  step: string;
+  status: "start" | "ok" | "fail" | "skip" | "off";
+  role?: string;
+  role_label?: string;
+  model?: string;
+  seconds?: number;
+  detail?: string;
+  // Both set by services/agents.call: `fallback` on a step that only
+  // succeeded because it was retried on the reliable model, `cold` on a
+  // "start" whose role was routed there up front after recent failures.
+  // Surfaced in the UI, so they belong in the type rather than being
+  // read through a cast.
+  fallback?: boolean;
+  cold?: boolean;
 }
 
 export interface QuizQuestion {
@@ -144,6 +375,45 @@ export interface PresentationTheme {
   label: string;
 }
 
+/** The slide geometry the .pptx was actually drawn with, in inches —
+ * mirrors `pptx_builder.LAYOUT`. The editor's canvas is laid out from
+ * these numbers (scaled to the canvas with CSS container units), so it
+ * shows the real rectangle each element occupies on the slide rather than
+ * a hand-tuned approximation. Typed loosely on purpose: a new decorative
+ * element added to the builder shouldn't need a type change here.
+ */
+export interface SlideGeometry {
+  slide: { w: number; h: number };
+  cover: Record<string, any>;
+  content: Record<string, any>;
+  closing: Record<string, any>;
+}
+
+/** The whole house style a generated deck was built with: its geometry,
+ * the text metrics behind the autofit (see `slideFit.ts`), the fonts, and
+ * the structural toggles the editor has to honour. Mirrors
+ * `pptx_builder.layout_manifest`. */
+export interface PresentationLayout {
+  geometry: SlideGeometry;
+  metrics: FitMetrics;
+  // The two theme pictures the .pptx actually embeds (the cover's
+  // illustrated panel and the corner badge), as data URIs — rendered
+  // small by the backend, since no stylesheet could reproduce nine
+  // per-subject flat-icon silhouettes. Null for a result generated
+  // before this field existed.
+  images: { hero: string; badge: string } | null;
+  font: string;
+  body_font_size: number;
+  closing_title: string;
+  include_closing_slide: boolean;
+  include_notes: boolean;
+  show_slide_numbers: boolean;
+  bullets_min: number;
+  bullets_max: number;
+  slides_min: number;
+  slides_max: number;
+}
+
 export interface Illustration {
   title: string;
   data_uri: string;
@@ -153,32 +423,119 @@ export interface Illustration {
 // its raw value, only whether one is stored.
 export type PluginSettingsValues = Record<string, string | { has_value: boolean }>;
 
+/** The house style every generated .pptx is rendered with — the look
+ * (theme/fonts/colors) and the structure (slide and bullet counts, which
+ * standard slides are present). Mirrors backend
+ * settings_store.DECK_DEFAULTS; the server coerces and clamps, so every
+ * field here always comes back present and valid. */
+export interface DeckSettings {
+  theme: string;
+  font: string;
+  primary_color: string;
+  accent_color: string;
+  slides_min: number;
+  slides_max: number;
+  bullets_min: number;
+  bullets_max: number;
+  body_font_size: number;
+  include_notes: boolean;
+  include_diagrams: boolean;
+  include_closing_slide: boolean;
+  show_slide_numbers: boolean;
+}
+
+/** Whether the illustration subagents may write their own matplotlib code
+ * (see backend/app/services/free_drawing.py) instead of only filling a
+ * fixed template. */
+export interface DrawingSettings {
+  free_drawing: boolean;
+}
+
 export interface SettingsInfo {
-  provider: { has_api_key: boolean; model_timeout_seconds: number };
-  pedagogy: { custom_system_prompt: string };
+  provider: { has_api_key: boolean; model_timeout_seconds: number; default_model: string };
+  pedagogy: { custom_system_prompt: string } & Record<string, string>;
+  style_groups: StyleGroup[];
+  drawing: DrawingSettings;
   save: { subfolder: string };
+  deck: DeckSettings;
+  deck_defaults: DeckSettings;
+  deck_theme_choices: { value: string; label: string }[];
+  text: TextSettings;
+  text_defaults: TextSettings;
+  quiz: QuizSettings;
+  quiz_defaults: QuizSettings;
+  quiz_difficulties: string[];
+  agents: AgentsManifest;
+  subjects: SubjectsManifest;
+  memories: { settings: { enabled: boolean; max_in_prompt: number }; stats: MemoriesSnapshot["stats"] };
+  terminal: {
+    settings: TerminalSettings;
+    defaults: TerminalSettings;
+    available: string[];
+    effective: string;
+    warning: string | null;
+  };
+  skills: SkillInfo[];
   plugins: Record<string, PluginInfo & { values: PluginSettingsValues }>;
 }
 
 export interface SettingsUpdate {
-  provider?: { nvidia_api_key?: string; model_timeout_seconds?: number };
-  pedagogy?: { custom_system_prompt?: string };
+  provider?: { nvidia_api_key?: string; model_timeout_seconds?: number; default_model?: string };
+  pedagogy?: { custom_system_prompt?: string } & Record<string, string | undefined>;
+  drawing?: Partial<DrawingSettings>;
   save?: { subfolder?: string };
+  deck?: Partial<DeckSettings>;
+  text?: Partial<TextSettings>;
+  quiz?: Partial<QuizSettings>;
+  agents?: { pipeline?: Partial<PipelineSettings>; roles?: Record<string, AgentRoleOverrides> };
+  subjects?: Record<string, Partial<SubjectOverrides>>;
+  terminal?: Partial<TerminalSettings>;
   plugins?: Record<string, Record<string, string>>;
 }
 
 export type GenerateResult =
-  | { kind: "text"; text: string; illustration?: Illustration | null }
-  | { kind: "quiz"; quiz: Quiz }
-  | { kind: "animation"; source: string; gif_data_uri: string }
-  | { kind: "presentation"; outline: Outline; diagrams?: (string | null)[]; theme?: PresentationTheme };
+  | { kind: "text"; text: string; illustration?: Illustration | null; agents?: AgentReport }
+  | { kind: "quiz"; quiz: Quiz; agents?: AgentReport }
+  | { kind: "animation"; source: string; gif_data_uri: string; agents?: AgentReport }
+  | {
+      kind: "presentation";
+      agents?: AgentReport;
+      subject?: { id: string; label: string };
+      outline: Outline;
+      diagrams?: (string | null)[];
+      theme?: PresentationTheme;
+      layout?: PresentationLayout;
+      // One entry per slide, pre-computed server-side so the editor opens
+      // already agreeing with the saved file; it recomputes from
+      // `layout.metrics` as the teacher edits.
+      fit?: SlideFit[];
+    };
 
 export type StreamEvent =
   | { phase: "connecting" }
+  // Sent once, before the streamed call: whether the multi-agent
+  // pipeline is on (so the streaming box can say it is showing a *plan*),
+  // which subject profile matched, and which model is actually used.
+  | {
+      phase: "pipeline";
+      enabled: boolean;
+      skill: string;
+      subject: { id: string; label: string };
+      model: string;
+      stage: "plan" | "content";
+    }
+  // One per subagent step, live, while the pipeline fans out.
+  | ({ phase: "agent" } & AgentEvent)
   | { phase: "generating" }
+  // The previous attempt returned nothing at all and is being retried
+  // (see EMPTY_RESPONSE_ATTEMPTS in backend/app/routers/generate.py).
+  | { phase: "retrying"; attempt: number; of: number; model?: string; fallback?: boolean }
   | { phase: "thinking"; text: string }
   | { phase: "delta"; text: string }
-  | { phase: "processing" }
+  // `elapsed_seconds` ticks every couple of seconds while the backend
+  // builds diagrams/illustrations, so a long post-processing step
+  // reads as progress rather than as a hang.
+  | { phase: "processing"; elapsed_seconds?: number }
   | ({ phase: "save_error" } & HarnessErrorInfo)
   | ({ phase: "plugin_result"; plugin_id: string } & PluginRunResult)
   | { phase: "done"; result: GenerateResult; saved_path: string | null; display_path: string | null }
@@ -200,6 +557,11 @@ export async function fetchSkills(): Promise<SkillInfo[]> {
   const res = await fetch(`${API_BASE}/api/skills`);
   const body = await handleJson<{ skills: SkillInfo[] }>(res);
   return body.skills;
+}
+
+export async function fetchStyleOptions(): Promise<StyleOptions> {
+  const res = await fetch(`${API_BASE}/api/style-options`);
+  return handleJson(res);
 }
 
 export async function fetchPlugins(): Promise<PluginInfo[]> {
@@ -239,18 +601,45 @@ export async function streamGenerate(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newlineIndex: number;
-    while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, newlineIndex).trim();
-      buffer = buffer.slice(newlineIndex + 1);
-      if (line) onEvent(JSON.parse(line));
+  // Every generation ends with exactly one "done" or one "error" event.
+  // A stream that stops without either did not finish — the backend
+  // reloaded mid-generation (uvicorn --reload does this on any edit under
+  // backend/app), the container restarted, or the connection dropped.
+  // Returning normally there is what used to leave the UI spinning on
+  // "Se procesează răspunsul..." forever with nothing to click.
+  let terminated = false;
+
+  const emit = (line: string) => {
+    const event: StreamEvent = JSON.parse(line);
+    if (event.phase === "done" || event.phase === "error") terminated = true;
+    onEvent(event);
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex: number;
+      while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newlineIndex).trim();
+        buffer = buffer.slice(newlineIndex + 1);
+        if (line) emit(line);
+      }
     }
+    if (buffer.trim()) emit(buffer);
+  } catch (err: any) {
+    // The caller's own stop button has to stay distinguishable from a
+    // connection that died on its own.
+    if (err?.name === "AbortError" || signal.aborted) throw err;
+    // A dropped connection surfaces here as a low-level read failure
+    // whose message ("terminated", "network error") says nothing a
+    // teacher can act on. A clean close that simply stopped early falls
+    // through to the same check below.
+    throw new HarnessApiError({ ...STREAM_TRUNCATED, detail: String(err?.message || err) });
   }
-  if (buffer.trim()) onEvent(JSON.parse(buffer));
+
+  if (!terminated) throw new HarnessApiError(STREAM_TRUNCATED);
 }
 
 export interface SaveEditPayload {
@@ -292,6 +681,80 @@ export async function saveSettings(update: SettingsUpdate): Promise<SettingsInfo
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(update),
   });
+  return handleJson(res);
+}
+
+/** Clears stored overrides so the code defaults apply again — the only
+ * way to express "default" for the namespaced sections, where a default
+ * is the absence of a stored value rather than a particular one. */
+export async function resetSettings(target: string, id?: string): Promise<SettingsInfo> {
+  const res = await fetch(`${API_BASE}/api/settings/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target, id }),
+  });
+  return handleJson(res);
+}
+
+export async function fetchSubjects(): Promise<SubjectsManifest> {
+  const res = await fetch(`${API_BASE}/api/subjects`);
+  return handleJson(res);
+}
+
+export async function fetchMemories(subject = "", grade?: number): Promise<MemoriesSnapshot> {
+  const params = new URLSearchParams();
+  if (subject) params.set("subject", subject);
+  if (grade !== undefined) params.set("grade", String(grade));
+  const query = params.toString();
+  const res = await fetch(`${API_BASE}/api/memories${query ? `?${query}` : ""}`);
+  return handleJson(res);
+}
+
+export async function createMemory(body: {
+  text: string;
+  subject?: string;
+  grades?: number[];
+  skills?: string[];
+}): Promise<MemoriesSnapshot> {
+  const res = await fetch(`${API_BASE}/api/memories`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return handleJson(res);
+}
+
+export async function updateMemory(
+  id: string,
+  patch: Partial<Pick<Memory, "text" | "subject" | "grades" | "skills" | "enabled">>
+): Promise<MemoriesSnapshot> {
+  const res = await fetch(`${API_BASE}/api/memories/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  return handleJson(res);
+}
+
+export async function deleteMemory(id: string): Promise<MemoriesSnapshot> {
+  const res = await fetch(`${API_BASE}/api/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return handleJson(res);
+}
+
+export async function saveMemorySettings(patch: {
+  enabled?: boolean;
+  max_in_prompt?: number;
+}): Promise<MemoriesSnapshot> {
+  const res = await fetch(`${API_BASE}/api/memories/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  return handleJson(res);
+}
+
+export async function fetchTerminalInfo(): Promise<TerminalInfo> {
+  const res = await fetch(`${API_BASE}/api/terminal`);
   return handleJson(res);
 }
 

@@ -6,7 +6,29 @@ import os
 import ptyprocess
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..services import settings_store, shell_profile
+
 router = APIRouter()
+
+
+@router.get("/api/terminal")
+def terminal_info():
+    """What shell the terminal will actually run, and what this image has
+    available — so the UI can say "fish isn't installed, rebuild the
+    image" instead of the teacher wondering why there are no
+    autosuggestions."""
+    config = settings_store.get_terminal_settings()
+    info = shell_profile.info(config["shell"])
+    return {
+        "settings": config,
+        **info,
+        # The lines the client prints before connecting. Sent over HTTP
+        # rather than down the websocket on purpose: the websocket carries
+        # raw pty bytes, and mixing control messages into that stream
+        # means guessing whether a chunk starting with "{" is JSON or
+        # something a program inside the shell printed.
+        "greeting": shell_profile.greeting(info["effective"], info["warning"]),
+    }
 
 
 @router.websocket("/ws/terminal")
@@ -16,11 +38,27 @@ async def terminal_ws(websocket: WebSocket):
     point is to let you poke around the container (check logs, curl the
     NVIDIA API, inspect generated files), so it intentionally does not
     sandbox the shell itself. Do not expose this port to the public internet.
+
+    The shell is fish when the image has it (Settings -> Terminal), for
+    its autosuggestions and completion: both are rendered by the shell
+    into the pty, so they arrive in the browser as plain terminal output
+    and work with every program run inside the terminal. See
+    `services/shell_profile.py` for the profile and the seeded history
+    that make those suggestions useful on a fresh container.
     """
     await websocket.accept()
 
-    shell = os.environ.get("SHELL", "/bin/bash")
-    proc = ptyprocess.PtyProcessUnicode.spawn([shell], dimensions=(24, 80))
+    config = settings_store.get_terminal_settings()
+    shell_path, shell_id, _warning = shell_profile.resolve(config["shell"])
+    shell_profile.ensure_profile(shell_id, bool(config["seed_history"]))
+
+    env = dict(os.environ)
+    # A dumb TERM is how a shell decides not to draw its own suggestions;
+    # xterm.js is a real 256-color terminal, so say so.
+    env.setdefault("TERM", "xterm-256color")
+    env["SHELL"] = shell_path
+
+    proc = ptyprocess.PtyProcessUnicode.spawn([shell_path], dimensions=(24, 80), env=env)
     # spawn() doesn't accept codec_errors, so swap in a lenient decoder —
     # a stray non-utf8 byte from a shell program shouldn't kill the session.
     proc.codec_errors = "replace"
@@ -43,6 +81,10 @@ async def terminal_ws(websocket: WebSocket):
                 break
 
     reader_task = asyncio.create_task(pump_output())
+
+    # No greeting is written here: this socket carries raw pty output in
+    # both directions, and the connect message belongs to GET /api/terminal
+    # (which the client prints itself) rather than mixed into that stream.
 
     try:
         while True:

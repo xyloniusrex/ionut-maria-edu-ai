@@ -8,10 +8,20 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from .. import plugins, skills
-from ..errors import E_EMPTY_RESPONSE, E_IDLE_TIMEOUT, E_SAVE_FAILED, E_UPSTREAM_ERROR, E_UNKNOWN, HarnessError
+from ..errors import (
+    E_EMPTY_RESPONSE,
+    E_IDLE_TIMEOUT,
+    E_POST_PROCESS_TIMEOUT,
+    E_SAVE_FAILED,
+    E_UNKNOWN,
+    E_UPSTREAM_ERROR,
+    HarnessError,
+)
 from ..nvidia_client import get_async_client
-from ..services import prompts, quiz_player, settings_store, storage
-from ..services.catalog import DEFAULT_MODEL_ID, supports_tools
+from ..services import agents, memories, prompts, quiz_player, settings_store, storage
+from ..services import style_options, subjects
+from ..services.catalog import supports_tools
+from ..skills.base import GenerationContext
 
 router = APIRouter()
 
@@ -31,14 +41,41 @@ def _validate_content_type(v: str) -> str:
     return v
 
 
+def _default_model_if_blank(v: str) -> str:
+    """An empty model id means the sidebar's picker never populated — the
+    `/api/models` call failed or was still in flight when the teacher
+    pressed "Generează". Falling back to the teacher's saved default model
+    (or the catalog default) here turns what used to be a confusing
+    upstream 4xx ("model '' not found") into a generation that simply
+    works."""
+    return v.strip() or settings_store.fallback_model()
+
+
 class GenerateRequest(BaseModel):
-    model: str = Field(default=DEFAULT_MODEL_ID)
+    model: str = Field(default="")
     grade: int = Field(ge=0, le=4)
     subject: str
+    # The subject profile's id, when the sidebar knows it (see
+    # services/subjects.py). Optional, and matched from `subject`'s text
+    # when absent, so an older client — or a teacher who typed a subject
+    # that isn't in the list — keeps working.
+    subject_id: Optional[str] = None
     topic: str
     content_type: str
+    # The three per-generation writing options (see services/style_options.py).
+    # Left out or unknown, each falls back to the subject's override, then
+    # to the teacher's saved default — never a 422.
+    tone: Optional[str] = None
+    length: Optional[str] = None
+    detail: Optional[str] = None
 
     _validate_content_type = field_validator("content_type")(_validate_content_type)
+    _default_model = field_validator("model")(_default_model_if_blank)
+
+    def style_options(self, subject: subjects.ResolvedSubject) -> dict:
+        return style_options.resolve(
+            {"tone": self.tone, "length": self.length, "detail": self.detail}, subject.style
+        )
 
 
 class SaveEditRequest(BaseModel):
@@ -52,9 +89,32 @@ class SaveEditRequest(BaseModel):
     _validate_content_type = field_validator("content_type")(_validate_content_type)
 
 
-def _system_prompt(grade: int) -> str:
-    base = prompts.base_system_prompt(grade)
-    return prompts.with_custom_style(base, settings_store.get_custom_system_prompt())
+def _system_prompt(grade: int, subject: subjects.ResolvedSubject, options: dict, skill_id: str) -> str:
+    """The one place the full prompt chain is assembled — see the comment
+    at the foot of `services/prompts.py` for the order and why it is that
+    order. Every subagent of every pipeline is handed the result verbatim
+    (via `GenerationContext.system_prompt`), so there is exactly one
+    prompt in the system that can state a rule, and no call that can miss
+    one."""
+    base = prompts.base_system_prompt(
+        grade, allows_foreign_language=subject.profile.allows_foreign_language
+    )
+    styled = prompts.with_subject_profile(base, subject.prompt_block())
+    styled = prompts.with_style_options(styled, style_options.instructions(options))
+    styled = prompts.with_custom_style(styled, settings_store.get_custom_system_prompt())
+    return prompts.with_memories(styled, memories.prompt_block(subject.id, grade, skill_id))
+
+
+def _has_content(raw: str) -> bool:
+    """Whether a streamed answer contains anything at all to work with.
+
+    `raw.strip()` was the old test, and it is not enough: measured against
+    the live endpoint, a forced tool call came back with the arguments
+    string `"{}"` — a syntactically fine, completely empty answer. That is
+    the same failure as an empty response (the model spent its budget
+    thinking) wearing a different hat, so it deserves the same retry
+    rather than a confusing parse error downstream."""
+    return any(ch.isalnum() for ch in raw)
 
 
 def _ndjson(obj: dict) -> bytes:
@@ -76,7 +136,10 @@ async def _stream_chat(
     channel is needed; `reasoning_content` still streams separately exactly
     as in the free-text path, since the model still "thinks" before calling
     the tool."""
-    client = get_async_client()
+    # None, not the module default: a stream's total duration is
+    # legitimately unbounded as long as tokens keep arriving, and
+    # `_with_idle_timeout` below is the right deadline for it.
+    client = get_async_client(timeout=None)
     kwargs = {}
     if tool is not None:
         kwargs["tools"] = [tool]
@@ -127,34 +190,214 @@ async def _with_idle_timeout(agen: AsyncGenerator, idle_timeout: float) -> Async
         await agen.aclose()
 
 
+# How often the UI is told the post-processing step is still alive. The
+# agent events in between arrive as they happen; this is the heartbeat for
+# the stretches where a single subagent is simply taking its time.
+PROGRESS_TICK_SECONDS = 2.0
+
+# How often the finalize task is polled, which is also how quickly an
+# agent event reaches the browser. Cheap: it is one `wait_for` on an
+# already-shielded task, not a busy loop.
+POLL_SECONDS = 0.25
+
+# How many times a generation that came back completely empty is tried
+# before giving up with E_EMPTY_RESPONSE. Two, not more: a model that
+# fails twice in a row is failing for a reason a third attempt won't
+# fix, and every attempt costs the teacher another full wait.
+EMPTY_RESPONSE_ATTEMPTS = 2
+
+
+async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, queue: asyncio.Queue, budget: float):
+    """Runs `skill.finalize` while forwarding everything the agents report
+    plus a `processing` heartbeat, then yields the FinalizeResult itself.
+
+    Finalizing is where the whole multi-agent fan-out happens — a slide
+    agent per slide, its subagents, every sandboxed render. That is
+    legitimately tens of seconds, and before agents reported anything it
+    emitted a bare "still working" tick, which is indistinguishable from
+    a hang. Now the heartbeat says how long, and the agent events say
+    what is actually happening; `budget` (Settings -> Agenți) makes the
+    wait finite."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    task = asyncio.ensure_future(skill.finalize(raw_text, ctx))
+    last_tick = -PROGRESS_TICK_SECONDS
+
+    def drain():
+        events = []
+        while not queue.empty():
+            events.append(_ndjson(queue.get_nowait()))
+        return events
+
+    try:
+        while True:
+            for event in drain():
+                yield event
+            elapsed = loop.time() - started
+            if elapsed - last_tick >= PROGRESS_TICK_SECONDS:
+                yield _ndjson({"phase": "processing", "elapsed_seconds": round(elapsed, 1)})
+                last_tick = elapsed
+            if elapsed > budget:
+                raise asyncio.TimeoutError
+            try:
+                result = await asyncio.wait_for(asyncio.shield(task), timeout=POLL_SECONDS)
+            except asyncio.TimeoutError:
+                continue
+            for event in drain():
+                yield event
+            yield result
+            return
+    finally:
+        if not task.done():
+            task.cancel()
+
+
+@router.get("/api/style-options")
+def read_style_options():
+    """The tone/length/detail pickers the sidebar renders, plus the saved
+    defaults to preselect — served from the same module that turns a
+    selection into prompt text, so the options can't drift from what the
+    model is actually told."""
+    return style_options.manifest()
+
+
+@router.get("/api/subjects")
+def read_subjects():
+    """The subject profiles the sidebar picker renders (and the per-subject
+    fine-tuning panel edits), with the teacher's overrides already
+    included — see services/subjects.py."""
+    return subjects.manifest()
+
+
 @router.post("/api/generate/stream")
 async def generate_stream(req: GenerateRequest):
     async def events():
         try:
             yield _ndjson({"phase": "connecting"})
             skill = skills.get(req.content_type)
-            system_prompt = _system_prompt(req.grade)
-            user_prompt = skill.prompt_builder(req.grade, req.subject, req.topic)
+            subject = subjects.resolve(req.subject_id, req.subject)
+            options = req.style_options(subject)
+            system_prompt = _system_prompt(req.grade, subject, options, skill.id)
+            pipeline = agents.pipeline_enabled(skill.id)
+
+            # A subject may pin its own model (Settings -> Materii), which
+            # is what every "the model chosen at generation time" agent
+            # role then inherits.
+            main_model = subject.model or req.model
+            main = agents.main_call_config(skill.id, main_model, skill.temperature, skill.max_tokens)
+
+            # Agent progress has to cross from inside `finalize` (deep in
+            # a pipeline, many coroutines down) out to this NDJSON stream.
+            # A queue, not a callback that writes to the response: the
+            # response can only be written from this generator.
+            queue: asyncio.Queue = asyncio.Queue()
+            ctx = GenerationContext(
+                skill_id=skill.id,
+                grade=req.grade,
+                topic=req.topic,
+                subject=subject,
+                deck=subjects.effective_deck(subject),
+                model=main["model"],
+                requested_model=req.model,
+                system_prompt=system_prompt,
+                pipeline=pipeline,
+                trace=agents.Trace(emit=queue.put_nowait),
+            )
+
+            user_prompt = skill.prompt_builder(ctx)
             idle_timeout = settings_store.get_model_timeout_seconds()
-            tool = skill.tool_schema if (skill.tool_schema and supports_tools(req.model)) else None
+            # With the pipeline on, the streamed call produces a *plan*,
+            # so it carries the plan's tool schema, not the finished
+            # material's (see skills/base.Skill.plan_tool_schema).
+            wanted_tool = skill.plan_tool_schema if pipeline else skill.tool_schema
+
+            yield _ndjson(
+                {
+                    "phase": "pipeline",
+                    "enabled": pipeline,
+                    "skill": skill.id,
+                    "subject": {"id": subject.id, "label": subject.label},
+                    "model": main["model"],
+                    "stage": "plan" if pipeline else "content",
+                }
+            )
+
+            # A reasoning model can spend its whole token budget on hidden
+            # "thinking" and never reach an answer — measured directly
+            # against the catalog default on the `prezentare` prompt,
+            # which produced 17.5k characters of reasoning and zero
+            # content on one run and answered normally on the next. That
+            # is the literal meaning of "sometimes it doesn't load", and
+            # a plain retry is the honest fix for it: nothing about the
+            # request was wrong, the model just didn't finish.
+            # The plan call was the only call in the harness without the
+            # subagents' model fallback (see services/agents.call), and it
+            # is the one that matters most: nothing downstream runs without
+            # it. Measured — the catalog default returned the tool-call
+            # arguments `"{}"` for the quiz plan on both attempts, so the
+            # whole generation failed on a model that answers other
+            # prompts fine. The last attempt now switches to the model
+            # measured reliable for bounded calls, exactly as a subagent's
+            # does.
+            attempt_models = [main["model"]] * EMPTY_RESPONSE_ATTEMPTS
+            if (
+                settings_store.get_agent_settings()["fallback_model"]
+                and main["model"] != agents.STRUCTURED
+            ):
+                attempt_models[-1] = agents.STRUCTURED
 
             raw_text = ""
-            yield _ndjson({"phase": "generating"})
-            chat = _stream_chat(req.model, system_prompt, user_prompt, skill.temperature, skill.max_tokens, tool=tool)
-            async for kind, text in _with_idle_timeout(chat, idle_timeout):
-                if kind == "reasoning":
-                    yield _ndjson({"phase": "thinking", "text": text})
-                else:
-                    raw_text += text
-                    yield _ndjson({"phase": "delta", "text": text})
+            for attempt, attempt_model in enumerate(attempt_models):
+                if attempt > 0:
+                    yield _ndjson(
+                        {
+                            "phase": "retrying",
+                            "attempt": attempt + 1,
+                            "of": len(attempt_models),
+                            "model": attempt_model,
+                            "fallback": attempt_model != main["model"],
+                        }
+                    )
+                raw_text = ""
+                yield _ndjson({"phase": "generating"})
+                tool = wanted_tool if (wanted_tool and supports_tools(attempt_model)) else None
+                chat = _stream_chat(
+                    attempt_model,
+                    system_prompt,
+                    user_prompt,
+                    main["temperature"],
+                    main["max_tokens"],
+                    tool=tool,
+                )
+                async for kind, text in _with_idle_timeout(chat, idle_timeout):
+                    if kind == "reasoning":
+                        yield _ndjson({"phase": "thinking", "text": text})
+                    else:
+                        raw_text += text
+                        yield _ndjson({"phase": "delta", "text": text})
+                if _has_content(raw_text):
+                    break
 
-            if not raw_text.strip():
+            if not _has_content(raw_text):
                 yield _ndjson({"phase": "error", **HarnessError(E_EMPTY_RESPONSE).to_dict()})
                 return
 
-            yield _ndjson({"phase": "processing"})
+            # The generator yields NDJSON bytes to pass straight through
+            # (the progress ticks and every agent event) and, exactly once
+            # at the end, the FinalizeResult itself.
+            budget = float(settings_store.get_agent_settings()["post_process_timeout_seconds"])
             try:
-                finalized = await skill.finalize(raw_text)
+                finalized = None
+                async for event in _finalize_with_progress(skill, raw_text, ctx, queue, budget):
+                    if isinstance(event, bytes):
+                        yield event
+                    else:
+                        finalized = event
+                if finalized is None:
+                    raise HarnessError(E_UNKNOWN, detail="finalize produced no result")
+            except asyncio.TimeoutError:
+                yield _ndjson({"phase": "error", **HarnessError(E_POST_PROCESS_TIMEOUT).to_dict()})
+                return
             except ValueError as exc:
                 yield _ndjson({"phase": "error", **_harness_error(exc).to_dict()})
                 return

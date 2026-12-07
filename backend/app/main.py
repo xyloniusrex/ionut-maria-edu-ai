@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import generate, models, plugins, settings as settings_router
+from .routers import generate, memories, models, plugins, settings as settings_router
 from .routers import skills, terminal
 
 app = FastAPI(title="Asistent Educațional AI", version="0.1.0")
@@ -20,6 +20,7 @@ app.add_middleware(
 app.include_router(models.router)
 app.include_router(generate.router)
 app.include_router(settings_router.router)
+app.include_router(memories.router)
 app.include_router(skills.router)
 app.include_router(plugins.router)
 app.include_router(terminal.router)

@@ -2,7 +2,11 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends bash curl util-linux && \
+# fish is for the in-browser debug terminal (app/routers/terminal.py): its
+# autosuggestions and completions are rendered by the shell into the pty,
+# so the browser gets them with no client-side line editor. bash stays as
+# the fallback for an image where fish is unavailable.
+RUN apt-get update && apt-get install -y --no-install-recommends bash fish curl util-linux && \
     rm -rf /var/lib/apt/lists/*
 
 # Dedicated unprivileged user for running model-generated Python (animations)

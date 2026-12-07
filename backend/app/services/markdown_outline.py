@@ -152,3 +152,12 @@ def parse_inline(text: str) -> List[Tuple[str, bool, bool]]:
     if pos < len(text):
         runs.append((text[pos:], False, False))
     return runs or [(text, False, False)]
+
+
+def plain_text(text: str) -> str:
+    """`text` with its inline **bold**/*italic* markers removed — what the
+    reader actually sees. Measuring a bullet for fit (see
+    `services/text_fit.py`) has to be done on this, not the raw string:
+    the four asterisks in "**apa**" are never drawn, and counting them
+    would shrink a slide that fits perfectly well."""
+    return "".join(segment for segment, _bold, _italic in parse_inline(text))

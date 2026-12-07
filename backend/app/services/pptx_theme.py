@@ -14,10 +14,12 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from PIL import Image, ImageDraw
 from pptx.dml.color import RGBColor
+
+from . import settings_store
 
 RGB = Tuple[int, int, int]
 
@@ -93,12 +95,68 @@ def pick_theme(*texts: str) -> Theme:
     return THEMES[index]
 
 
-def theme_colors_dict(*texts: str) -> dict:
-    """`pick_theme`, serialized as hex strings — the shape every caller that
+def theme_choices() -> List[dict]:
+    """The picker options for the deck house-style setting: "auto" (keep
+    the per-subject keyword matching) plus one entry per motif."""
+    return [{"value": "auto", "label": "Automat (după materie)"}] + [
+        {"value": t.motif, "label": t.label} for t in THEMES
+    ]
+
+
+def parse_hex(value: str) -> Optional[RGB]:
+    """Parses "#rgb"/"#rrggbb" into an RGB tuple; None for anything else.
+    Stored color overrides are already validated by `settings_store`, so
+    this only has to be total, not strict."""
+    if not value:
+        return None
+    text = value.strip().lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    if len(text) != 6:
+        return None
+    try:
+        return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+    except ValueError:
+        return None
+
+
+def apply_deck_style(theme: Theme, deck: dict) -> Theme:
+    """Overlays the teacher's house-style color overrides on `theme`. A
+    primary override also re-derives `dark` from that hue, since `dark` is
+    only ever used for body text that has to sit next to the primary — a
+    stale subject-default would clash with a custom brand color."""
+    primary = parse_hex(deck.get("primary_color", "")) or theme.primary
+    accent = parse_hex(deck.get("accent_color", "")) or theme.accent
+    dark = shade(primary, 0.78) if parse_hex(deck.get("primary_color", "")) else theme.dark
+    if (primary, accent, dark) == (theme.primary, theme.accent, theme.dark):
+        return theme
+    return Theme(theme.motif, theme.label, primary, accent, dark)
+
+
+def resolve_theme(*texts: str, deck: Optional[dict] = None) -> Theme:
+    """The theme a deck is actually rendered with: the house style from
+    settings first (a pinned motif and/or color overrides), falling back to
+    `pick_theme`'s per-subject keyword matching for whatever the teacher
+    left on "auto". Every .pptx-producing path goes through here, so one
+    saved setting applies to the file, its preview, and its diagrams
+    alike."""
+    deck = settings_store.get_deck_settings() if deck is None else deck
+    pinned = deck.get("theme", "auto")
+    theme = next((t for t in THEMES if t.motif == pinned), None) or pick_theme(*texts)
+    return apply_deck_style(theme, deck)
+
+
+def theme_colors_dict(*texts: str, deck: Optional[dict] = None) -> dict:
+    """`resolve_theme`, serialized as hex strings — the shape every caller that
     hands theme colors across a process/HTTP boundary (a sandboxed diagram
     script, the frontend's presentation preview) actually needs, so the
-    keyword-matching logic in `pick_theme` stays in exactly one place."""
-    theme = pick_theme(*texts)
+    keyword-matching logic in `pick_theme` stays in exactly one place.
+
+    `deck` matters when the house style being rendered with is not the one
+    saved in settings — notably a per-subject effective deck (see
+    `subjects.effective_deck`), which pins the subject's own palette.
+    Left out, the saved settings are read, as before."""
+    theme = resolve_theme(*texts, deck=deck)
     return {
         "primary": hex_color(theme.primary),
         "accent": hex_color(theme.accent),
@@ -238,14 +296,27 @@ def _soft_blobs(img: Image.Image, colors: List[RGB], seed: int) -> None:
     img.alpha_composite(overlay)
 
 
-def render_hero(theme: Theme, width: int, height: int) -> io.BytesIO:
-    """A portrait illustration for the title/closing slide: a diagonal
+def render_hero(
+    theme: Theme,
+    width: int,
+    height: int,
+    top: Optional[RGB] = None,
+    bottom: Optional[RGB] = None,
+) -> io.BytesIO:
+    """A portrait illustration for the title/closing slide: a vertical
     gradient in the theme's colors, a few soft decorative blobs, and a
     large flat icon silhouette matching the subject — returned as PNG
-    bytes ready for `shapes.add_picture`."""
+    bytes ready for `shapes.add_picture`.
+
+    `top`/`bottom` let the caller pick the gradient's range. `pptx_builder`
+    passes a deliberately darker one than the slide background the panel
+    butts against: an earlier version used primary -> shade(0.45), close
+    enough to the background's own gradient to look like it should
+    continue it, but drawn on a different axis — so the join read as a
+    rendering seam rather than as the edge of a panel."""
     img = Image.new("RGBA", (width, height), (0, 0, 0, 255))
-    top = theme.primary
-    bottom = shade(theme.primary, 0.45)
+    top = theme.primary if top is None else top
+    bottom = shade(theme.primary, 0.45) if bottom is None else bottom
     for y in range(height):
         t = y / max(1, height - 1)
         row_color = mix(top, bottom, t)
