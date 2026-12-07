@@ -89,10 +89,6 @@ def _snapshot() -> dict:
     return {
         "provider": {
             "has_api_key": bool(provider.get("nvidia_api_key")),
-            # The clamped value, not the raw stored one: reads self-heal to
-            # MIN_MODEL_TIMEOUT_SECONDS, so echoing the raw number would
-            # show a timeout the harness does not actually enforce.
-            "model_timeout_seconds": settings_store.get_model_timeout_seconds(),
             "default_model": settings_store.get_default_model(),
         },
         "pedagogy": {

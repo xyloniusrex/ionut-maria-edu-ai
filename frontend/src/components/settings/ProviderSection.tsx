@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 
 import { fetchModels, ModelInfo } from "../../api";
 import { SectionProps } from "./common";
-import { NumberBox, Row, SaveBar, Section, Select, useSaver } from "./controls";
+import { Row, SaveBar, Section, Select, useSaver } from "./controls";
 
 /** Everything about reaching the model provider: the key, which model new
  * generations start on, and how long to wait on a silent one. */
 export default function ProviderSection({ settings, onSave }: SectionProps) {
   const [apiKey, setApiKey] = useState("");
-  const [timeout, setTimeoutValue] = useState(settings.provider.model_timeout_seconds);
   const [defaultModel, setDefaultModel] = useState(settings.provider.default_model);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const key = useSaver();
@@ -71,32 +70,23 @@ export default function ProviderSection({ settings, onSave }: SectionProps) {
         </div>
       </Section>
 
-      <Section title="Model și timeout">
+      <Section title="Model">
         <Row
           label="Model implicit"
           hint="Cu ce model pornește selectorul din bara din stânga. Poți oricând alege altul înainte de o generare, iar fiecare agent poate avea propriul model (Setări → Agenți)."
         >
           <Select value={defaultModel} options={modelOptions} onChange={setDefaultModel} />
         </Row>
-        <Row
-          label="Timeout la amuțire"
-          hint="Cât timp are voie modelul să nu trimită NIMIC (nici măcar „gândire”) în mijlocul unui răspuns, înainte ca generarea să fie oprită (E_IDLE_TIMEOUT). Nu limitează durata totală: orice semn de viață resetează cronometrul. Nici așteptarea până la primul token nu intră aici — aceea are propria limită, de câteva minute, pentru că un model care „gândește” poate sta mult înainte să scrie prima literă. Minimul e 45s (sub atât, pauzele normale ale unui model de raționament arată ca o blocare); 60s e recomandat."
-        >
-          <NumberBox value={timeout} min={45} max={600} onChange={setTimeoutValue} suffix="secunde" />
-        </Row>
+        <p className="hint">
+          Nu există niciun timeout de generare. O generare rulează cât îi trebuie — minute, dacă
+          modelul are nevoie de minute — și se oprește doar în trei feluri: modelul termină, modelul
+          dă eroare, sau apeși <strong>⏹ Oprește</strong>.
+        </p>
         <SaveBar
-          dirty={
-            timeout !== settings.provider.model_timeout_seconds ||
-            defaultModel !== settings.provider.default_model
-          }
+          dirty={defaultModel !== settings.provider.default_model}
           saving={rest.saving}
           status={rest.status}
-          onSave={() =>
-            rest.run(
-              () => onSave({ provider: { model_timeout_seconds: timeout, default_model: defaultModel } }),
-              "Salvat."
-            )
-          }
+          onSave={() => rest.run(() => onSave({ provider: { default_model: defaultModel } }), "Salvat.")}
         />
       </Section>
     </>

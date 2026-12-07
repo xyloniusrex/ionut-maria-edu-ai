@@ -340,7 +340,6 @@ class RoleConfig:
     model: str
     temperature: float
     max_tokens: int
-    timeout: float
 
     @property
     def id(self) -> str:
@@ -354,7 +353,6 @@ def resolve(role_id: str, main_model: str = "") -> RoleConfig:
     to its own default rather than sending a blank model id upstream."""
     spec = _BY_ID[role_id]
     stored = settings_store.get_agent_role(role_id)
-    pipeline = settings_store.get_agent_settings()
 
     model = str(stored.get("model") or spec.default_model).strip()
     if model in (MAIN, "", "auto"):
@@ -379,7 +377,6 @@ def resolve(role_id: str, main_model: str = "") -> RoleConfig:
         model=model,
         temperature=max(0.0, min(2.0, temperature)),
         max_tokens=max(128, min(16384, max_tokens)),
-        timeout=float(pipeline["call_timeout_seconds"]),
     )
 
 
@@ -531,7 +528,11 @@ async def call(
 
     for attempt, attempt_model in enumerate(attempt_models):
         try:
-            client = get_async_client(timeout=config.timeout)
+            # No deadline, like every other call in a generation: a
+            # subagent that is slow is still working, and the only stop is
+            # the teacher's. A wedged call is reached by cancellation when
+            # they press ⏹, not by a clock here.
+            client = get_async_client()
             kwargs: dict = {}
             if tool is not None and supports_tools(attempt_model):
                 kwargs["tools"] = [tool]

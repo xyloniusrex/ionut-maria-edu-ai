@@ -174,7 +174,7 @@ container, deci aplicația poate scrie doar acolo, nicăieri altundeva.
   exact la ce se lucrează. Dacă vrei rapid în loc de bogat: oprește agenții
   (Setări → Agenți), sau doar „Diagrame generate automat” / „Desene libere”.
   **Nu există un timp maxim de generare** — vezi
-  [Timeout-uri](#timeout-uri-de-ce-o-generare-lentă-nu-mai-e-întreruptă).
+  [Fără timeout](#fără-timeout-o-generare-se-oprește-doar-manual).
 - **„Legătura cu serverul s-a întrerupt” (`E_STREAM_TRUNCATED`)** — backend-ul
   a repornit în timpul generării. Se repornește singur la **orice** modificare
   a unui fișier din `backend/app`, deci apare mai ales dacă editezi codul în
@@ -322,7 +322,7 @@ singura opțiune. Se poate opri din Setări → Agenți.
 Totul, din **Setări → Agenți**: pornit/oprit cu totul (atunci fiecare material
 se face din exact un apel, ca înainte — de câteva ori mai rapid și mai ieftin,
 dar vizibil mai sărac), câte apeluri în paralel, câte reîncercări, modelul de
-rezervă, timeout-ul per subagent, liniștea maximă admisă după plan, și care tipuri de
+rezervă, și care tipuri de
 material rămân pe calea cu un singur apel. Separat, **fiecare** dintre cei
 paisprezece agenți are propriul model, propria temperatură și propriul buget de
 tokeni, și poate fi oprit individual (cei fără de care nu există material sunt
@@ -660,53 +660,52 @@ Pe lecții și povești semnătura e pusă în text *înainte* să ajungă în e
 nu la salvare — deci o vezi, și dacă o ștergi de acolo înainte să salvezi, nu
 e pusă înapoi.
 
-## Timeout-uri (de ce o generare lentă nu mai e întreruptă)
+## Fără timeout: o generare se oprește doar manual
 
-Nu există nicio limită pentru cât poate dura o generare. Tot ce e limitat e
-**liniștea**: fiecare semn de viață resetează cronometrul, și singurul lucru
-care oprește o generare e să nu se mai întâmple nimic.
+**Nu există nicio limită de timp.** O generare rulează cât îi trebuie — un
+minut, cinci, mai mult dacă modelul are nevoie — și se termină în exact trei
+feluri:
 
-Asta nu era așa, și diferența conta:
+1. modelul termină materialul;
+2. modelul (sau NVIDIA) dă o eroare;
+3. apeși **⏹ Oprește**.
 
-| Ce se măsoară | Implicit | Ce o resetează |
-| --- | --- | --- |
-| Așteptarea până la **primul token** | 180s (sau 4× timeout-ul de amuțire) | — e o așteptare unică, înainte ca modelul să fi spus orice |
-| **Amuțirea** în mijlocul răspunsului | 45-60s (Setări → Model și conexiune) | orice token, inclusiv „gândirea” (`reasoning_content`) |
-| **Liniștea agenților** după plan | 240s (Setări → Agenți) | orice pas raportat de orice agent |
-| Un **apel de subagent** | 90s (Setări → Agenți) | — e un apel scurt, nu streaming: unul care n-a răspuns atât timp e blocat, nu lent |
+Nimic altceva. Nu mai există „timeout model”, nici „timeout per subagent”,
+nici buget pentru pasul de după plan — nici ca setări, nici în cod. Clientul
+HTTP către NVIDIA e construit explicit fără termen
+(`nvidia_client.NO_TIMEOUT`), pentru că varianta „nu trimit nimic” a SDK-ului
+înseamnă de fapt 600 de secunde.
 
-Trei lucruri reparate aici:
+De ce au dispărut, după trei runde de încercări de a le regla: un model lent
+nu e un model care a eșuat, nimic din afara lui nu poate deosebi „merge, dar
+încet” de „s-a blocat”, iar costul unei ghiceli greșite e că arunci o
+generare pe care cineva o aștepta — de obicei la final, după ce toți agenții
+au rulat deja. Persoana care se uită la ecran are informația pe care niciun
+cronometru nu o are, și acum are și butonul.
 
-- **Așteptarea până la primul token era pusă pe seama timeout-ului de
-  amuțire.** Apelul către NVIDIA se face leneș, la prima citire din stream,
-  deci acele secunde includeau conectarea, coada de la NVIDIA și tot timpul
-  în care modelul „gândește” înainte de prima literă. Un model de raționament
-  stă acolo 40-150 de secunde, iar unele nu trimit `reasoning_content` între
-  timp — pur și simplu tac și apoi răspund. Cu un timeout de 20s, generarea
-  era oprită înainte ca modelul să fi scris *orice*, iar eroarea dădea vina
-  pe model sau pe rețea.
-- **Minimul pentru timeout-ul de amuțire era 20s**, adică o valoare la care
-  generarea eșuează constant — iar mesajul de eroare al aplicației recomanda
-  el însuși „minim 60s”. O manetă care te lasă să alegi o valoare ce nu
-  funcționează nu e o setare, e o capcană. Minimul e acum 45s, peste orice
-  pauză măsurată a unui model de raționament.
-- **Bugetul de după plan era un timp total.** O prezentare cu treizeci de
-  pași, toți reușind, vizibil, unul după altul, era omorâtă în clipa în care
-  suma lor depășea bugetul — iar eșecul venea la final, după ce toți agenții
-  rulaseră deja, cel mai scump moment posibil. Un buget total nu poate
-  deosebi „merge, încet” de „s-a blocat”, și doar a doua stare merită
-  întreruptă. Acum se măsoară timpul de la ultimul pas raportat. Liniștea
-  rămâne mărginită oricum (fiecare apel de subagent are propriul termen,
-  paralelismul e plafonat, reîncercările sunt finite), deci un pipeline
-  blocat chiar tace — și tăcerea e ce se prinde aici.
+Ce vine la pachet cu asta, pe față:
 
-Regulile de mai sus au verificări care rulează fără rețea și fără framework
-de test (secunde, nu minute):
+- **Lângă mesajul de progres e un cronometru** care numără tot timpul
+  așteptării (nu doar pasul de după plan), iar după două minute și jumătate
+  apare explicit un rând care spune că nu există timeout și că singurul lucru
+  care oprește generarea e butonul.
+- **⏹ Oprește chiar oprește lucrul**, nu doar afișarea: butonul anulează
+  cererea HTTP, serverul vede deconectarea, iar pipeline-ul e anulat cu ea
+  (vezi `finally`-ul din `_finalize_with_progress` și linia
+  „post-processing cancelled after Ns” din log). Altfel ar rămâne o duzină de
+  apeluri la model rulând pentru nimeni.
+- **Un model marcat „(nu răspunde)” în selector nu mai eșuează singur.** Astea
+  nu returnează o eroare curată — țin conexiunea deschisă și nu trimit nimic
+  — deci cu ele generarea așteaptă până o oprești tu. Eticheta din selector e
+  singurul avertisment care există, și de aceea e acum mai importantă decât
+  era (vezi `services/catalog.py`).
 
-```powershell
-docker compose exec backend python tests/timeouts.py
-npm run test:arrange            # în frontend/ — aritmetica de drag & drop
-```
+Singurul termen rămas în aplicație nu are legătură cu generarea: lista de
+modele, cerută la încărcarea paginii, are 12 secunde — nu poate întrerupe
+nimic ce aștepți, iar fără el un apel blocat ar lăsa selectorul gol pentru
+totdeauna, fără nimic de reîncercat. (Separat, sandbox-ul în care rulează
+codul scris de model are propriile limite de CPU/memorie/timp — acelea sunt
+o graniță de securitate, nu un timeout de generare.)
 
 ### Când ceva eșuează, scrie în log
 

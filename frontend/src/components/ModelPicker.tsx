@@ -40,8 +40,9 @@ export default function ModelPicker({ value, onChange }: Props) {
       </select>
       {selected?.responsive === false && (
         <p className="hint hint-error">
-          La ultima verificare, acest model nu a răspuns deloc — generarea se va opri cu
-          E_IDLE_TIMEOUT, ca și cum NVIDIA ar fi inaccesibil. Alege un model fără „(nu răspunde)”.
+          La ultima verificare, acest model nu a răspuns deloc. Pentru că nu există niciun timeout de
+          generare, cu el generarea va aștepta la infinit, până apeși „⏹ Oprește”. Alege un model
+          fără „(nu răspunde)”.
         </p>
       )}
       {error && <p className="hint hint-error">Nu am putut lua lista de modele: {error}</p>}

@@ -64,22 +64,6 @@ E_AUTH_MISSING = ErrorSpec(
     how='Deschide Setările și salvează o cheie API NVIDIA (gratuită, de pe build.nvidia.com).',
 )
 
-E_IDLE_TIMEOUT = ErrorSpec(
-    code="E_IDLE_TIMEOUT",
-    what="Modelul a amuțit în timpul generării și nu a mai trimis nimic, așa că generarea a fost oprită.",
-    why=(
-        "Cheia API este validă — timeoutul nu are nicio legătură cu ea. Nu e vorba nici de o "
-        "generare lentă: cronometrul se resetează la fiecare semn de viață al modelului (inclusiv "
-        "la „gândire”), iar așteptarea până la primul token are propria limită, mult mai mare. "
-        "Deci modelul chiar s-a blocat, sau conexiunea a picat în mijlocul răspunsului."
-    ),
-    how=(
-        "Încearcă din nou — de obicei merge a doua oară. Dacă se repetă cu același model, alege "
-        "altul din listă: unele modele NVIDIA se blochează fără să dea eroare. Timeoutul se poate "
-        "crește din Setări → Model și conexiune."
-    ),
-)
-
 E_EMPTY_RESPONSE = ErrorSpec(
     code="E_EMPTY_RESPONSE",
     what="Modelul a răspuns gol.",
@@ -181,21 +165,6 @@ E_STREAM_TRUNCATED = ErrorSpec(
     how=(
         "Apasă din nou „Generează”. Dacă se repetă des, verifică fereastra în care rulează "
         "„docker compose up” — o repornire a backend-ului apare acolo ca „Reloading...”."
-    ),
-)
-
-E_POST_PROCESS_TIMEOUT = ErrorSpec(
-    code="E_POST_PROCESS_TIMEOUT",
-    what="Agenții au încetat să mai raporteze orice activitate, așa că pasul de după generare a fost oprit.",
-    why=(
-        "Nu e vorba de o generare lentă: cronometrul se resetează la fiecare pas raportat de un "
-        "agent, deci o prezentare cu treizeci de pași rulează cât îi trebuie. A fost liniște "
-        "completă — cel mai probabil un subagent (de ilustrații sau de desen) a rămas blocat "
-        "așteptând un răspuns de la NVIDIA care nu a mai venit."
-    ),
-    how=(
-        "Încearcă din nou. Dacă se repetă, oprește „Diagrame generate automat” / „Desene libere” "
-        "din Setări — materialul se va genera fără ilustrații, dar fără pasul care se blochează."
     ),
 )
 

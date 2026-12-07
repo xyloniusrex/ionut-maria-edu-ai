@@ -73,10 +73,6 @@ export default function App() {
   const [slideCount, setSlideCount] = useState(0);
 
   const [phase, setPhase] = useState<Phase>("idle");
-  // Seconds the backend has been post-processing (running the slide/section
-  // agents, building diagrams, assembling the .pptx). Shown so a long
-  // but healthy wait doesn't look like a hang.
-  const [processingSeconds, setProcessingSeconds] = useState(0);
   // Set when the model answered nothing at all and the backend is
   // retrying — worth saying out loud, since the wait doubles.
   const [retry, setRetry] = useState<{ attempt: number; of: number; fallback?: boolean } | null>(
@@ -191,7 +187,6 @@ export default function App() {
 
     const requestedType = contentType;
     setPhase("connecting");
-    setProcessingSeconds(0);
     setRetry(null);
     setStreamingText("");
     setThinkingText("");
@@ -245,8 +240,11 @@ export default function App() {
             setPhase("generating");
             setStreamingText((t) => t + event.text);
           } else if (event.phase === "processing") {
+            // `elapsed_seconds` rides along on this event and is
+            // deliberately ignored: PreviewPane counts the whole wait
+            // itself, which is the number that matters now that nothing
+            // ends a generation but the ⏹ button.
             setPhase("processing");
-            setProcessingSeconds(event.elapsed_seconds ?? 0);
           } else if (event.phase === "save_error") {
             setSaveWarning(errorFromEvent(event));
           } else if (event.phase === "plugin_result") {
@@ -432,7 +430,6 @@ export default function App() {
         <main className="main">
           <PreviewPane
             phase={phase}
-            processingSeconds={processingSeconds}
             retry={retry}
             streamingText={streamingText}
             thinkingText={thinkingText}

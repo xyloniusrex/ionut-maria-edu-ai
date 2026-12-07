@@ -15,9 +15,11 @@ account's key, never from NVIDIA's model-card claims:
 
   - `responsive`: the model answers at all. A model that goes dark here
     does NOT return a clean 4xx — it keeps the connection open and sends
-    nothing, which the UI can only surface as E_IDLE_TIMEOUT once the
-    idle timeout expires. That reads to a teacher as "the app can't reach
-    NVIDIA," so a non-responsive model must never be recommended or sit
+    nothing. Since there is no generation timeout any more (see
+    `nvidia_client.NO_TIMEOUT`), picking one of these means waiting until
+    the teacher presses stop: it cannot fail on its own. That makes this
+    flag more load-bearing than it was, not less, so a non-responsive
+    model must never be recommended or sit
     first in the picker.
   - `supports_tools`: a forced `tool_choice` with a real tool schema
     actually came back as a tool call.
@@ -127,10 +129,9 @@ CURATED_MODELS = [
     # gives. Kept selectable, since an account with different entitlements
     # may have no trouble with them, but flagged `responsive: False` so
     # the picker sorts them last and labels them — a model that hangs
-    # instead of erroring is exactly what leaves the UI on "generating..."
-    # until the idle timeout (Setări → Timeout model) gives up with
-    # E_IDLE_TIMEOUT, which is indistinguishable from "NVIDIA is down"
-    # unless the UI says otherwise.
+    # instead of erroring leaves the UI on "generating..." for as long as
+    # the teacher is willing to wait, because nothing times out any more.
+    # The label in the picker is the only warning there is.
     {
         "id": "minimaxai/minimax-m3.1-flash",
         "label": "MiniMax M3.1 Flash — rapid și creativ",

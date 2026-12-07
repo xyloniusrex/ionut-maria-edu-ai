@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import { AgentEvent, ContentType, GenerateResult, PluginRunResult, RefineContext } from "../api";
 import { AgentBoard, AgentSummary } from "./AgentActivity";
 import AnimationEditor from "./editors/AnimationEditor";
@@ -11,7 +13,6 @@ export type Phase = "idle" | "connecting" | "generating" | "processing" | "done"
 
 interface Props {
   phase: Phase;
-  processingSeconds: number;
   retry: { attempt: number; of: number; fallback?: boolean } | null;
   streamingText: string;
   thinkingText: string;
@@ -47,9 +48,35 @@ const PIPELINE_PHASE_LABELS: Record<string, string> = {
   processing: "Agenții scriu, verifică și ilustrează...",
 };
 
+/** Seconds since the generation became active, ticking once a second.
+ *
+ * Matters more than it looks: nothing times a generation out any more, so
+ * the only thing deciding when to stop waiting is the person watching —
+ * and they need to know whether it has been forty seconds or four
+ * minutes. The backend's own counter only covers post-processing; this one
+ * covers the whole wait, including the stretch where a reasoning model is
+ * thinking and nothing else is on screen. */
+function useElapsed(active: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => setSeconds(Math.round((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return seconds;
+}
+
+function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
 export default function PreviewPane({
   phase,
-  processingSeconds,
   retry,
   streamingText,
   thinkingText,
@@ -66,6 +93,7 @@ export default function PreviewPane({
   onStop,
 }: Props) {
   const isActive = phase === "connecting" || phase === "generating" || phase === "processing";
+  const elapsed = useElapsed(isActive);
 
   if (isActive) {
     return (
@@ -74,16 +102,13 @@ export default function PreviewPane({
           <div className="spinner spinner-small" />
           <span>
             {(pipeline?.enabled ? PIPELINE_PHASE_LABELS : PHASE_LABELS)[phase]}
-            {/* The post-processing step (diagram subagent + sandboxed
-                renders) can legitimately run for a minute or more. The
-                counter is the difference between "it's working" and
-                "it's frozen". */}
-            {phase === "processing" && processingSeconds >= 3 && (
-              <span className="activity-elapsed"> {Math.round(processingSeconds)}s</span>
-            )}
+            {/* A generation legitimately runs for minutes, and nothing
+                stops it on a clock any more. The counter is what makes
+                the wait a decision instead of a guess. */}
+            <span className="activity-elapsed"> {formatElapsed(elapsed)}</span>
           </span>
           <button className="stop-btn" onClick={onStop}>
-            Oprește
+            ⏹ Oprește
           </button>
         </div>
         {streamingText && (
@@ -112,7 +137,19 @@ export default function PreviewPane({
           </p>
         )}
         {!streamingText && !thinkingText && (
-          <p className="hint">Se așteaptă primul răspuns de la model...</p>
+          <p className="hint">
+            Se așteaptă primul răspuns de la model... Unele modele „gândesc” un minut sau două
+            înainte să scrie prima literă.
+          </p>
+        )}
+        {/* Said out loud once the wait stops looking normal: there is no
+            timeout, so a generation that is genuinely stuck will sit here
+            until it is stopped by hand. */}
+        {elapsed >= 150 && (
+          <p className="hint">
+            Durează de {formatElapsed(elapsed)}. Nu există niciun timeout — generarea așteaptă cât e
+            nevoie, iar dacă pare blocată, singurul lucru care o oprește e butonul „⏹ Oprește”.
+          </p>
         )}
       </div>
     );

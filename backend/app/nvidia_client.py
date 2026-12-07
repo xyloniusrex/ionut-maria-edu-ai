@@ -6,20 +6,28 @@ from .config import settings
 from .errors import E_AUTH_MISSING, HarnessError
 from .services import settings_store
 
-# The OpenAI SDK's own default is a 600-second read timeout. Nothing in
-# this app wants that: an NVIDIA endpoint that accepts the connection and
-# then goes quiet would hold a request open for ten minutes while the UI
-# sat on a spinner with nothing to show. Every client built here carries a
-# real deadline instead.
+# No deadline on anything that is part of generating material.
 #
-# The streaming generation path does NOT rely on this — it has its own,
-# better idle timeout (`generate._with_idle_timeout`), which tolerates a
-# slow-but-active model. This covers the calls that aren't streamed: the
-# model list, and the illustration subagents.
-DEFAULT_REQUEST_TIMEOUT_SECONDS = 90.0
+# The SDK's own default is a 600-second read timeout, and this app used to
+# replace it with a tighter one. Both were wrong for the same reason: a
+# model that takes a long time is not a model that has failed, and the
+# only thing a deadline here can do is throw away work the teacher is
+# waiting for. A reasoning model on a long prompt genuinely runs for
+# minutes, and there is no number that tells "slow" apart from "stuck"
+# from out here.
+#
+# So generation has exactly one stop: the ⏹ button. Pressing it aborts the
+# HTTP request, which the server sees as a disconnect and which cancels
+# the whole pipeline (see routers/generate.py).
+#
+# `timeout=None` is passed explicitly — the SDK's "not given" default is
+# the 600s one, so leaving it out would quietly reinstate a deadline.
+NO_TIMEOUT = None
 
-# Listing models is a metadata call that is either fast or broken; waiting
-# longer than this just leaves the model picker empty for longer.
+# The one exception, and it is not a generation: listing models is a
+# metadata call made on page load to fill the picker. It cannot interrupt
+# anything a teacher is waiting on, and without a deadline a hung one
+# leaves the picker empty forever with nothing to retry.
 MODELS_LIST_TIMEOUT_SECONDS = 12.0
 
 
@@ -30,12 +38,13 @@ def _api_key() -> str:
     return api_key
 
 
-def get_client(timeout: Optional[float] = DEFAULT_REQUEST_TIMEOUT_SECONDS) -> OpenAI:
+def get_client(timeout: Optional[float] = NO_TIMEOUT) -> OpenAI:
+    """No deadline by default. `timeout` is only ever passed by the model
+    list (see `MODELS_LIST_TIMEOUT_SECONDS`)."""
     return OpenAI(base_url=settings.nvidia_base_url, api_key=_api_key(), timeout=timeout)
 
 
-def get_async_client(timeout: Optional[float] = DEFAULT_REQUEST_TIMEOUT_SECONDS) -> AsyncOpenAI:
-    """`timeout` is a whole-request deadline in seconds. Pass None only for
-    a streamed call that installs its own idle timeout — a stream's total
-    duration is legitimately unbounded as long as tokens keep arriving."""
+def get_async_client(timeout: Optional[float] = NO_TIMEOUT) -> AsyncOpenAI:
+    """No deadline: a generation runs until the model finishes or the
+    teacher presses ⏹."""
     return AsyncOpenAI(base_url=settings.nvidia_base_url, api_key=_api_key(), timeout=timeout)

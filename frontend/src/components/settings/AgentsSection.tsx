@@ -160,27 +160,6 @@ export default function AgentsSection({ settings, onSave, onReset }: SectionProp
           checked={config.fallback_model}
           onChange={(value) => pipeline.set("fallback_model", value)}
         />
-        <Row label="Timeout per subagent" hint="Un apel scurt care nu a răspuns atât timp e blocat, nu lent.">
-          <NumberBox
-            value={config.call_timeout_seconds}
-            min={20}
-            max={300}
-            onChange={(value) => pipeline.set("call_timeout_seconds", value)}
-            suffix="secunde"
-          />
-        </Row>
-        <Row
-          label="Liniște maximă după plan"
-          hint="Cât timp au voie agenții să nu raporteze NIMIC înainte să fie considerați blocați. Nu e un timp total: cronometrul se resetează la fiecare pas raportat, deci o prezentare cu treizeci de pași rulează cât îi trebuie. Nu poate coborî sub „Timeout per subagent” plus un minut — cea mai lungă liniște normală e exact un apel lent."
-        >
-          <NumberBox
-            value={config.post_process_timeout_seconds}
-            min={60}
-            max={900}
-            onChange={(value) => pipeline.set("post_process_timeout_seconds", value)}
-            suffix="secunde"
-          />
-        </Row>
         <Row
           label="Materiale fără agenți"
           hint="Tipurile de material care rămân pe calea cu un singur apel, chiar cu agenții porniți."

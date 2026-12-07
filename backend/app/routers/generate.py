@@ -3,7 +3,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import AsyncGenerator, Callable, List, Optional
+from typing import Callable, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
@@ -12,9 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import plugins, skills
 from ..errors import (
     E_EMPTY_RESPONSE,
-    E_IDLE_TIMEOUT,
     E_INTERNAL,
-    E_POST_PROCESS_TIMEOUT,
     E_REFINE_OFF,
     E_REFINE_PARSE,
     E_REFINE_UNSUPPORTED,
@@ -252,10 +250,8 @@ async def _stream_chat(
     channel is needed; `reasoning_content` still streams separately exactly
     as in the free-text path, since the model still "thinks" before calling
     the tool."""
-    # None, not the module default: a stream's total duration is
-    # legitimately unbounded as long as tokens keep arriving, and
-    # `_with_idle_timeout` below is the right deadline for it.
-    client = get_async_client(timeout=None)
+    # No deadline: a stream runs for as long as the model keeps working.
+    client = get_async_client()
     kwargs = {}
     if tool is not None:
         kwargs["tools"] = [tool]
@@ -290,60 +286,22 @@ async def _stream_chat(
             await close()
 
 
-async def _with_idle_timeout(
-    agen: AsyncGenerator, idle_timeout: float, first_timeout: Optional[float] = None
-) -> AsyncGenerator:
-    """Re-yields everything from `agen`, aborting with TimeoutError only
-    when it goes *quiet* — every item that arrives resets the clock, so a
-    slow-but-active generation is never cut off for being slow.
-
-    `first_timeout` covers the wait before the first item, which is a
-    different and much longer wait than a stall halfway through: it
-    includes opening the connection, NVIDIA queueing the request, and the
-    model's entire time to its first token. A reasoning model on a long
-    prompt spends minutes there, and not all of them stream
-    `reasoning_content` while they do it — some simply go silent and then
-    answer. Charging that against the stall timeout is what killed
-    generations that were working perfectly well: the request was aborted
-    before the model had said anything *at all*, and the error then
-    blamed the model or the network.
-
-    Note that the upstream call itself is made lazily, on the first
-    `__anext__()` — which is precisely why that first wait has to be the
-    generous one.
-    """
-    deadline = first_timeout if first_timeout is not None else idle_timeout
-    try:
-        while True:
-            try:
-                item = await asyncio.wait_for(agen.__anext__(), timeout=deadline)
-            except StopAsyncIteration:
-                return
-            yield item
-            # One sign of life is enough: from here on the only thing
-            # worth aborting is silence.
-            deadline = idle_timeout
-    finally:
-        await agen.aclose()
-
-
-# How long to wait for the *first* token, as a multiple of the configured
-# idle timeout, and never less than the floor below.
+# Nothing here enforces a deadline, on purpose.
 #
-# Both numbers exist because the setting a teacher sees ("Timeout model")
-# means "how long may it go quiet", and time-to-first-token is not that.
-# Measured on the catalog's reasoning models against the `prezentare`
-# plan prompt: 40-150 seconds before the first token, with no output of
-# any kind in between. The default idle timeout is 60s, so a flat shared
-# deadline would abort roughly half of those while they were working.
-FIRST_TOKEN_MULTIPLIER = 4
-FIRST_TOKEN_FLOOR_SECONDS = 180.0
-
-
-def _first_token_timeout(idle_timeout: float) -> float:
-    return max(idle_timeout * FIRST_TOKEN_MULTIPLIER, FIRST_TOKEN_FLOOR_SECONDS)
-
-
+# There used to be three: an idle timeout on the stream, a separate
+# allowance for the first token, and a budget for the whole
+# post-processing stage. Every one of them was capable of killing a
+# generation that was working, and none of them could tell "slow" apart
+# from "stuck" — because from out here those look identical, and the
+# difference only matters to the person waiting.
+#
+# A generation now ends exactly three ways: the model finishes, the model
+# errors, or the teacher presses ⏹. That last one arrives as a client
+# disconnect, which raises CancelledError into the streaming generator and
+# cancels the pipeline task with it (see `_finalize_with_progress`'s
+# `finally`), so pressing stop really does stop the work rather than just
+# closing the window on it.
+#
 # How often the UI is told the post-processing step is still alive. The
 # agent events in between arrive as they happen; this is the heartbeat for
 # the stretches where a single subagent is simply taking its time.
@@ -393,7 +351,6 @@ async def _streamed_call(
     temperature: float,
     max_tokens: int,
     tool: Optional[dict],
-    idle_timeout: float,
     accept: Optional[Callable[[str], bool]] = None,
 ):
     """Runs one streamed model call, with retries, and reports it.
@@ -440,9 +397,7 @@ async def _streamed_call(
         chat = _stream_chat(
             attempt_model, system_prompt, user_prompt, temperature, max_tokens, tool=wanted
         )
-        async for kind, text in _with_idle_timeout(
-            chat, idle_timeout, first_timeout=_first_token_timeout(idle_timeout)
-        ):
+        async for kind, text in chat:
             if kind == "reasoning":
                 yield _ndjson({"phase": "thinking", "text": text})
             else:
@@ -453,7 +408,7 @@ async def _streamed_call(
     yield raw_text
 
 
-async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, queue: asyncio.Queue, stall_budget: float):
+async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, queue: asyncio.Queue):
     """Runs `skill.finalize` while forwarding everything the agents report
     plus a `processing` heartbeat, then yields the FinalizeResult itself.
 
@@ -461,29 +416,21 @@ async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, 
     agent per slide, its subagents, every sandboxed render. That is
     legitimately minutes of work, and before agents reported anything it
     emitted a bare "still working" tick, which is indistinguishable from
-    a hang. Now the heartbeat says how long, and the agent events say
-    what is actually happening.
+    a hang. The heartbeat says how long it has been going and the agent
+    events say what is actually happening, which is what the teacher
+    needs in order to decide whether to wait or press ⏹.
 
-    `stall_budget` is time since the last *sign of life*, not total time.
-    It used to be a total: a deck whose thirty agent steps were all
-    succeeding, visibly, one after another, was killed the moment the sum
-    of them crossed the budget — the work was fine, the clock just ran
-    out, and the teacher got an error for a generation that was about to
-    finish. A total budget cannot tell "working, slowly" from "wedged",
-    and that is the only distinction worth acting on here. So every agent
-    event resets it, and what remains is a genuine stall: nothing
-    reported anything for this long.
-
-    Silence is still bounded without a total, which is why dropping it is
-    safe: every subagent call carries its own request deadline
-    (`call_timeout_seconds`), the fan-out is capped by `max_parallel`,
-    and retries are finite — so a wedged pipeline goes quiet, and quiet
-    is what this catches."""
+    No budget. There was one, then a stall threshold, and both could end a
+    generation that nobody had asked to end — the deciding argument being
+    that this stage runs *after* the model has already produced the plan,
+    so aborting here throws away everything that has been paid for. If it
+    hangs, the ⏹ button is right there, and the `finally` below is what
+    makes it mean something: cancelling the task stops the agents rather
+    than orphaning them."""
     loop = asyncio.get_running_loop()
     started = loop.time()
     task = asyncio.ensure_future(skill.finalize(raw_text, ctx))
     last_tick = -PROGRESS_TICK_SECONDS
-    last_sign = started
 
     def drain():
         events = []
@@ -493,24 +440,18 @@ async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, 
 
     try:
         while True:
-            reported = drain()
-            if reported:
-                last_sign = loop.time()
-            for event in reported:
+            for event in drain():
                 yield event
-            now = loop.time()
-            elapsed = now - started
+            elapsed = loop.time() - started
             if elapsed - last_tick >= PROGRESS_TICK_SECONDS:
                 yield _ndjson({"phase": "processing", "elapsed_seconds": round(elapsed, 1)})
                 last_tick = elapsed
-            if now - last_sign > stall_budget:
-                logger.warning(
-                    "post-processing stalled: %.0fs with no agent activity (total %.0fs)",
-                    now - last_sign,
-                    elapsed,
-                )
-                raise asyncio.TimeoutError
             try:
+                # The only `wait_for` left in the generation path, and it
+                # is not a deadline: it is how often this loop wakes up to
+                # forward agent events and the heartbeat. A timeout here
+                # means "nothing finished in the last quarter second",
+                # which is the normal case.
                 result = await asyncio.wait_for(asyncio.shield(task), timeout=POLL_SECONDS)
             except asyncio.TimeoutError:
                 continue
@@ -520,24 +461,12 @@ async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, 
             yield result
             return
     finally:
+        # Reached on a client disconnect (the ⏹ button) as well as on a
+        # normal finish — which is what stops the fan-out instead of
+        # leaving a dozen model calls running for nobody.
         if not task.done():
+            logger.info("post-processing cancelled after %.0fs", loop.time() - started)
             task.cancel()
-
-
-def _stall_budget() -> float:
-    """How long post-processing may report nothing before it counts as
-    stalled.
-
-    Floored at one subagent request deadline plus a margin, because the
-    longest legitimate silence is exactly one slow call: a subagent emits
-    its "start", then nothing until it answers or its own timeout fires.
-    Deriving the floor from `call_timeout_seconds` is what stops the two
-    settings from contradicting each other — a teacher who raises the
-    per-call deadline cannot accidentally leave a stall budget below it
-    and have every slow call read as a stall."""
-    pipeline = settings_store.get_agent_settings()
-    configured = float(pipeline["post_process_timeout_seconds"])
-    return max(configured, float(pipeline["call_timeout_seconds"]) + 60.0)
 
 
 @router.get("/api/style-options")
@@ -593,7 +522,6 @@ async def generate_stream(req: GenerateRequest):
             )
 
             user_prompt = skill.prompt_builder(ctx)
-            idle_timeout = settings_store.get_model_timeout_seconds()
             # With the pipeline on, the streamed call produces a *plan*,
             # so it carries the plan's tool schema, not the finished
             # material's (see skills/base.Skill.plan_tool_schema).
@@ -618,7 +546,6 @@ async def generate_stream(req: GenerateRequest):
                 main["temperature"],
                 main["max_tokens"],
                 wanted_tool,
-                idle_timeout,
             ):
                 if isinstance(event, bytes):
                     yield event
@@ -634,16 +561,13 @@ async def generate_stream(req: GenerateRequest):
             # at the end, the FinalizeResult itself.
             try:
                 finalized = None
-                async for event in _finalize_with_progress(skill, raw_text, ctx, queue, _stall_budget()):
+                async for event in _finalize_with_progress(skill, raw_text, ctx, queue):
                     if isinstance(event, bytes):
                         yield event
                     else:
                         finalized = event
                 if finalized is None:
                     raise HarnessError(E_UNKNOWN, detail="finalize produced no result")
-            except asyncio.TimeoutError:
-                yield _error_event(HarnessError(E_POST_PROCESS_TIMEOUT), skill=skill.id)
-                return
             except ValueError as exc:
                 yield _error_event(_harness_error(exc), skill=skill.id)
                 return
@@ -692,9 +616,6 @@ async def generate_stream(req: GenerateRequest):
             )
         except asyncio.CancelledError:
             raise
-        except asyncio.TimeoutError:
-            timeout_s = settings_store.get_model_timeout_seconds()
-            yield _error_event(HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s"))
         except HarnessError as exc:
             yield _error_event(exc)
         except Exception as exc:  # noqa: BLE001 — classified by _unexpected_error, never swallowed
@@ -767,7 +688,6 @@ async def refine_stream(req: RefineRequest):
                 config.temperature,
                 config.max_tokens,
                 spec.tool,
-                settings_store.get_model_timeout_seconds(),
                 accept=accept,
             ):
                 if isinstance(event, bytes):
@@ -800,9 +720,6 @@ async def refine_stream(req: RefineRequest):
             )
         except asyncio.CancelledError:
             raise
-        except asyncio.TimeoutError:
-            timeout_s = settings_store.get_model_timeout_seconds()
-            yield _error_event(HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s"))
         except HarnessError as exc:
             yield _error_event(exc)
         except Exception as exc:  # noqa: BLE001 — classified by _unexpected_error, never swallowed

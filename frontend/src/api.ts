@@ -233,8 +233,6 @@ export interface PipelineSettings {
   // reliable for bounded calls — the fix for a reasoning model that
   // returns an empty response every time with the same prompt.
   fallback_model: boolean;
-  call_timeout_seconds: number;
-  post_process_timeout_seconds: number;
   skills_off: string[];
 }
 
@@ -504,7 +502,9 @@ export interface AuthorSettings {
 }
 
 export interface SettingsInfo {
-  provider: { has_api_key: boolean; model_timeout_seconds: number; default_model: string };
+  // No timeout here: a generation has no deadline at all, and ⏹ is the
+  // only thing that stops one.
+  provider: { has_api_key: boolean; default_model: string };
   author: AuthorSettings;
   author_defaults: AuthorSettings;
   // The signature exactly as it will be rendered, assembled server-side
@@ -538,7 +538,7 @@ export interface SettingsInfo {
 }
 
 export interface SettingsUpdate {
-  provider?: { nvidia_api_key?: string; model_timeout_seconds?: number; default_model?: string };
+  provider?: { nvidia_api_key?: string; default_model?: string };
   author?: Partial<AuthorSettings>;
   pedagogy?: { custom_system_prompt?: string } & Record<string, string | undefined>;
   drawing?: Partial<DrawingSettings>;
