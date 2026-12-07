@@ -7,6 +7,9 @@
     "skipLibCheck": true,
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
+    // `import.meta.env` (VITE_BACKEND_URL) is declared by vite/client —
+    // without it the only way to read it was an `any` cast.
+    "types": ["vite/client"],
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",

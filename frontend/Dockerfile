@@ -2,8 +2,10 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install
+# The lockfile is copied too, so the container installs the exact
+# versions the repo pins instead of re-resolving every build.
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY . .
 
