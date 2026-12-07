@@ -170,8 +170,8 @@ export default function AgentsSection({ settings, onSave, onReset }: SectionProp
           />
         </Row>
         <Row
-          label="Timp total după plan"
-          hint="Bugetul pentru tot ce se întâmplă după ce planul a fost scris: toți agenții, desenele, asamblarea fișierului. Depășit, generarea se oprește cu E_POST_PROCESS_TIMEOUT."
+          label="Liniște maximă după plan"
+          hint="Cât timp au voie agenții să nu raporteze NIMIC înainte să fie considerați blocați. Nu e un timp total: cronometrul se resetează la fiecare pas raportat, deci o prezentare cu treizeci de pași rulează cât îi trebuie. Nu poate coborî sub „Timeout per subagent” plus un minut — cea mai lungă liniște normală e exact un apel lent."
         >
           <NumberBox
             value={config.post_process_timeout_seconds}

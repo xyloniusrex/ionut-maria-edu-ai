@@ -10,6 +10,7 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-*}
     volumes:
       - ./backend/app:/app/app
+      - ./backend/tests:/app/tests
       - ./backend/data:/app/data
       # Pe Linux/macOS HOME e setat; pe Windows (PowerShell) se foloseste USERPROFILE.
       - ${HOME:-${USERPROFILE}}/Desktop:/host-desktop

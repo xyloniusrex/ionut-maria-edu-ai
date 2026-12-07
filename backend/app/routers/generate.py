@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import time
 from pathlib import Path
 from typing import AsyncGenerator, Callable, List, Optional
 
@@ -11,6 +13,7 @@ from .. import plugins, skills
 from ..errors import (
     E_EMPTY_RESPONSE,
     E_IDLE_TIMEOUT,
+    E_INTERNAL,
     E_POST_PROCESS_TIMEOUT,
     E_REFINE_OFF,
     E_REFINE_PARSE,
@@ -27,6 +30,7 @@ from ..services.catalog import supports_tools
 from ..skills.base import GenerationContext
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _harness_error(exc: Exception) -> HarnessError:
@@ -36,7 +40,37 @@ def _harness_error(exc: Exception) -> HarnessError:
     its raise site."""
     if isinstance(exc, HarnessError):
         return exc
-    return HarnessError(E_UNKNOWN, detail=str(exc))
+    return HarnessError(E_UNKNOWN, detail=f"{type(exc).__name__}: {exc}")
+
+
+# Everything the provider SDK and its transport raise comes from these two
+# packages. Used only to tell "NVIDIA failed" apart from "we failed",
+# matched by module name rather than by importing the exception classes so
+# a new SDK error type needs no change here.
+_UPSTREAM_MODULES = ("openai", "httpx", "httpcore")
+
+
+def _unexpected_error(exc: Exception) -> HarnessError:
+    """The catch-all's verdict: was this actually upstream's fault?
+
+    It used to answer "yes" unconditionally, and that was not a cosmetic
+    inaccuracy. A plain `NameError` in this app's own code — a module used
+    in a function whose file never imported it — was reported to the
+    teacher as „Apelul către API-ul NVIDIA a eșuat”, with no traceback
+    anywhere, which is about the most expensive way a bug can present
+    itself: it sends everyone to check their API key and their network
+    while the real fault sits in a file that was edited ten minutes ago.
+
+    So: errors from the provider SDK or its transport stay
+    E_UPSTREAM_ERROR; anything else is ours, says so, and is logged with
+    its full traceback."""
+    if isinstance(exc, HarnessError):
+        return exc
+    origin = type(exc).__module__.split(".")[0]
+    if origin in _UPSTREAM_MODULES:
+        return HarnessError(E_UPSTREAM_ERROR, detail=f"{type(exc).__name__}: {exc}")
+    logger.exception("internal error during generation")
+    return HarnessError(E_INTERNAL, detail=f"{type(exc).__name__}: {exc}")
 
 
 def _validate_content_type(v: str) -> str:
@@ -184,6 +218,25 @@ def _ndjson(obj: dict) -> bytes:
     return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def _error_event(error: HarnessError, *, phase: str = "error", **context) -> bytes:
+    """One failure, on its way to the browser *and* into the server log.
+
+    Both, because an error that only travels inside the NDJSON stream
+    leaves `docker compose up` showing a plain `200 OK` for a generation
+    that visibly failed — which is exactly how a timeout becomes
+    impossible to tell apart from an upstream error after the fact. The
+    code and the detail are what distinguish them, so they go to the log
+    where they can be read later."""
+    logger.warning(
+        "%s: %s%s%s",
+        error.code,
+        error.what,
+        f" | detail={error.detail}" if error.detail else "",
+        "".join(f" | {key}={value}" for key, value in context.items()),
+    )
+    return _ndjson({"phase": phase, **error.to_dict()})
+
+
 async def _stream_chat(
     model: str, system_prompt: str, user_prompt: str, temperature: float, max_tokens: int, tool: Optional[dict] = None
 ):
@@ -237,20 +290,58 @@ async def _stream_chat(
             await close()
 
 
-async def _with_idle_timeout(agen: AsyncGenerator, idle_timeout: float) -> AsyncGenerator:
-    """Re-yields everything from `agen`, aborting with TimeoutError if no
-    item arrives within `idle_timeout` seconds — a reasoning model can
-    legitimately run long as long as it keeps producing tokens, so this
-    times out stalls, not slow-but-active generations."""
+async def _with_idle_timeout(
+    agen: AsyncGenerator, idle_timeout: float, first_timeout: Optional[float] = None
+) -> AsyncGenerator:
+    """Re-yields everything from `agen`, aborting with TimeoutError only
+    when it goes *quiet* — every item that arrives resets the clock, so a
+    slow-but-active generation is never cut off for being slow.
+
+    `first_timeout` covers the wait before the first item, which is a
+    different and much longer wait than a stall halfway through: it
+    includes opening the connection, NVIDIA queueing the request, and the
+    model's entire time to its first token. A reasoning model on a long
+    prompt spends minutes there, and not all of them stream
+    `reasoning_content` while they do it — some simply go silent and then
+    answer. Charging that against the stall timeout is what killed
+    generations that were working perfectly well: the request was aborted
+    before the model had said anything *at all*, and the error then
+    blamed the model or the network.
+
+    Note that the upstream call itself is made lazily, on the first
+    `__anext__()` — which is precisely why that first wait has to be the
+    generous one.
+    """
+    deadline = first_timeout if first_timeout is not None else idle_timeout
     try:
         while True:
             try:
-                item = await asyncio.wait_for(agen.__anext__(), timeout=idle_timeout)
+                item = await asyncio.wait_for(agen.__anext__(), timeout=deadline)
             except StopAsyncIteration:
                 return
             yield item
+            # One sign of life is enough: from here on the only thing
+            # worth aborting is silence.
+            deadline = idle_timeout
     finally:
         await agen.aclose()
+
+
+# How long to wait for the *first* token, as a multiple of the configured
+# idle timeout, and never less than the floor below.
+#
+# Both numbers exist because the setting a teacher sees ("Timeout model")
+# means "how long may it go quiet", and time-to-first-token is not that.
+# Measured on the catalog's reasoning models against the `prezentare`
+# plan prompt: 40-150 seconds before the first token, with no output of
+# any kind in between. The default idle timeout is 60s, so a flat shared
+# deadline would abort roughly half of those while they were working.
+FIRST_TOKEN_MULTIPLIER = 4
+FIRST_TOKEN_FLOOR_SECONDS = 180.0
+
+
+def _first_token_timeout(idle_timeout: float) -> float:
+    return max(idle_timeout * FIRST_TOKEN_MULTIPLIER, FIRST_TOKEN_FLOOR_SECONDS)
 
 
 # How often the UI is told the post-processing step is still alive. The
@@ -349,7 +440,9 @@ async def _streamed_call(
         chat = _stream_chat(
             attempt_model, system_prompt, user_prompt, temperature, max_tokens, tool=wanted
         )
-        async for kind, text in _with_idle_timeout(chat, idle_timeout):
+        async for kind, text in _with_idle_timeout(
+            chat, idle_timeout, first_timeout=_first_token_timeout(idle_timeout)
+        ):
             if kind == "reasoning":
                 yield _ndjson({"phase": "thinking", "text": text})
             else:
@@ -360,21 +453,37 @@ async def _streamed_call(
     yield raw_text
 
 
-async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, queue: asyncio.Queue, budget: float):
+async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, queue: asyncio.Queue, stall_budget: float):
     """Runs `skill.finalize` while forwarding everything the agents report
     plus a `processing` heartbeat, then yields the FinalizeResult itself.
 
     Finalizing is where the whole multi-agent fan-out happens — a slide
     agent per slide, its subagents, every sandboxed render. That is
-    legitimately tens of seconds, and before agents reported anything it
+    legitimately minutes of work, and before agents reported anything it
     emitted a bare "still working" tick, which is indistinguishable from
     a hang. Now the heartbeat says how long, and the agent events say
-    what is actually happening; `budget` (Settings -> Agenți) makes the
-    wait finite."""
+    what is actually happening.
+
+    `stall_budget` is time since the last *sign of life*, not total time.
+    It used to be a total: a deck whose thirty agent steps were all
+    succeeding, visibly, one after another, was killed the moment the sum
+    of them crossed the budget — the work was fine, the clock just ran
+    out, and the teacher got an error for a generation that was about to
+    finish. A total budget cannot tell "working, slowly" from "wedged",
+    and that is the only distinction worth acting on here. So every agent
+    event resets it, and what remains is a genuine stall: nothing
+    reported anything for this long.
+
+    Silence is still bounded without a total, which is why dropping it is
+    safe: every subagent call carries its own request deadline
+    (`call_timeout_seconds`), the fan-out is capped by `max_parallel`,
+    and retries are finite — so a wedged pipeline goes quiet, and quiet
+    is what this catches."""
     loop = asyncio.get_running_loop()
     started = loop.time()
     task = asyncio.ensure_future(skill.finalize(raw_text, ctx))
     last_tick = -PROGRESS_TICK_SECONDS
+    last_sign = started
 
     def drain():
         events = []
@@ -384,13 +493,22 @@ async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, 
 
     try:
         while True:
-            for event in drain():
+            reported = drain()
+            if reported:
+                last_sign = loop.time()
+            for event in reported:
                 yield event
-            elapsed = loop.time() - started
+            now = loop.time()
+            elapsed = now - started
             if elapsed - last_tick >= PROGRESS_TICK_SECONDS:
                 yield _ndjson({"phase": "processing", "elapsed_seconds": round(elapsed, 1)})
                 last_tick = elapsed
-            if elapsed > budget:
+            if now - last_sign > stall_budget:
+                logger.warning(
+                    "post-processing stalled: %.0fs with no agent activity (total %.0fs)",
+                    now - last_sign,
+                    elapsed,
+                )
                 raise asyncio.TimeoutError
             try:
                 result = await asyncio.wait_for(asyncio.shield(task), timeout=POLL_SECONDS)
@@ -398,11 +516,28 @@ async def _finalize_with_progress(skill, raw_text: str, ctx: GenerationContext, 
                 continue
             for event in drain():
                 yield event
+            logger.info("post-processing finished in %.0fs", loop.time() - started)
             yield result
             return
     finally:
         if not task.done():
             task.cancel()
+
+
+def _stall_budget() -> float:
+    """How long post-processing may report nothing before it counts as
+    stalled.
+
+    Floored at one subagent request deadline plus a margin, because the
+    longest legitimate silence is exactly one slow call: a subagent emits
+    its "start", then nothing until it answers or its own timeout fires.
+    Deriving the floor from `call_timeout_seconds` is what stops the two
+    settings from contradicting each other — a teacher who raises the
+    per-call deadline cannot accidentally leave a stall budget below it
+    and have every slow call read as a stall."""
+    pipeline = settings_store.get_agent_settings()
+    configured = float(pipeline["post_process_timeout_seconds"])
+    return max(configured, float(pipeline["call_timeout_seconds"]) + 60.0)
 
 
 @router.get("/api/style-options")
@@ -491,16 +626,15 @@ async def generate_stream(req: GenerateRequest):
                     raw_text = event
 
             if not _has_content(raw_text):
-                yield _ndjson({"phase": "error", **HarnessError(E_EMPTY_RESPONSE).to_dict()})
+                yield _error_event(HarnessError(E_EMPTY_RESPONSE), skill=req.content_type)
                 return
 
             # The generator yields NDJSON bytes to pass straight through
             # (the progress ticks and every agent event) and, exactly once
             # at the end, the FinalizeResult itself.
-            budget = float(settings_store.get_agent_settings()["post_process_timeout_seconds"])
             try:
                 finalized = None
-                async for event in _finalize_with_progress(skill, raw_text, ctx, queue, budget):
+                async for event in _finalize_with_progress(skill, raw_text, ctx, queue, _stall_budget()):
                     if isinstance(event, bytes):
                         yield event
                     else:
@@ -508,10 +642,10 @@ async def generate_stream(req: GenerateRequest):
                 if finalized is None:
                     raise HarnessError(E_UNKNOWN, detail="finalize produced no result")
             except asyncio.TimeoutError:
-                yield _ndjson({"phase": "error", **HarnessError(E_POST_PROCESS_TIMEOUT).to_dict()})
+                yield _error_event(HarnessError(E_POST_PROCESS_TIMEOUT), skill=skill.id)
                 return
             except ValueError as exc:
-                yield _ndjson({"phase": "error", **_harness_error(exc).to_dict()})
+                yield _error_event(_harness_error(exc), skill=skill.id)
                 return
 
             saved, display = None, None
@@ -521,7 +655,7 @@ async def generate_stream(req: GenerateRequest):
                 )
                 display = storage.display_path(saved)
             except (ValueError, OSError) as exc:
-                yield _ndjson({"phase": "save_error", **HarnessError(E_SAVE_FAILED, detail=str(exc)).to_dict()})
+                yield _error_event(HarnessError(E_SAVE_FAILED, detail=str(exc)), phase="save_error")
 
             if saved:
                 artifact = plugins.SavedArtifact(
@@ -560,11 +694,11 @@ async def generate_stream(req: GenerateRequest):
             raise
         except asyncio.TimeoutError:
             timeout_s = settings_store.get_model_timeout_seconds()
-            yield _ndjson({"phase": "error", **HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s").to_dict()})
+            yield _error_event(HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s"))
         except HarnessError as exc:
-            yield _ndjson({"phase": "error", **exc.to_dict()})
-        except Exception as exc:  # noqa: BLE001 — surfaced to the UI as a structured E_UPSTREAM_ERROR
-            yield _ndjson({"phase": "error", **HarnessError(E_UPSTREAM_ERROR, detail=str(exc)).to_dict()})
+            yield _error_event(exc)
+        except Exception as exc:  # noqa: BLE001 — classified by _unexpected_error, never swallowed
+            yield _error_event(_unexpected_error(exc))
 
     return StreamingResponse(events(), media_type="application/x-ndjson")
 
@@ -647,7 +781,7 @@ async def refine_stream(req: RefineRequest):
                 # back that wasn't the material.
                 spec_error = E_EMPTY_RESPONSE if not _has_content(raw_text) else E_REFINE_PARSE
                 detail = parse_error if spec_error is E_REFINE_PARSE else None
-                yield _ndjson({"phase": "error", **HarnessError(spec_error, detail=detail).to_dict()})
+                yield _error_event(HarnessError(spec_error, detail=detail), skill=req.content_type)
                 return
 
             result = parsed
@@ -668,11 +802,11 @@ async def refine_stream(req: RefineRequest):
             raise
         except asyncio.TimeoutError:
             timeout_s = settings_store.get_model_timeout_seconds()
-            yield _ndjson({"phase": "error", **HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s").to_dict()})
+            yield _error_event(HarnessError(E_IDLE_TIMEOUT, detail=f"timeout={timeout_s}s"))
         except HarnessError as exc:
-            yield _ndjson({"phase": "error", **exc.to_dict()})
-        except Exception as exc:  # noqa: BLE001 — surfaced as a structured E_UPSTREAM_ERROR
-            yield _ndjson({"phase": "error", **HarnessError(E_UPSTREAM_ERROR, detail=str(exc)).to_dict()})
+            yield _error_event(exc)
+        except Exception as exc:  # noqa: BLE001 — classified by _unexpected_error, never swallowed
+            yield _error_event(_unexpected_error(exc))
 
     return StreamingResponse(events(), media_type="application/x-ndjson")
 

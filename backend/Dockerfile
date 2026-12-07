@@ -27,6 +27,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN su -s /bin/sh sandbox -c "MPLBACKEND=Agg python3 -c 'import matplotlib.pyplot'"
 
 COPY app ./app
+# The standalone checks (no test framework — see tests/timeouts.py). Also
+# bind-mounted by docker-compose, so editing one takes effect without a
+# rebuild, exactly like app/.
+COPY tests ./tests
 
 EXPOSE 8000
 

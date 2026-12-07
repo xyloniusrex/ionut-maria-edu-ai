@@ -79,10 +79,10 @@ export default function ProviderSection({ settings, onSave }: SectionProps) {
           <Select value={defaultModel} options={modelOptions} onChange={setDefaultModel} />
         </Row>
         <Row
-          label="Timeout model"
-          hint="Dacă modelul nu mai trimite niciun răspuns (nici măcar „gândire”) atâtea secunde, generarea e întreruptă (E_IDLE_TIMEOUT) — chiar dacă cheia e perfect validă. Minimul permis e 20s; 60s e recomandat ca să nu confunzi un model lent cu o cheie greșită."
+          label="Timeout la amuțire"
+          hint="Cât timp are voie modelul să nu trimită NIMIC (nici măcar „gândire”) în mijlocul unui răspuns, înainte ca generarea să fie oprită (E_IDLE_TIMEOUT). Nu limitează durata totală: orice semn de viață resetează cronometrul. Nici așteptarea până la primul token nu intră aici — aceea are propria limită, de câteva minute, pentru că un model care „gândește” poate sta mult înainte să scrie prima literă. Minimul e 45s (sub atât, pauzele normale ale unui model de raționament arată ca o blocare); 60s e recomandat."
         >
-          <NumberBox value={timeout} min={20} max={600} onChange={setTimeoutValue} suffix="secunde" />
+          <NumberBox value={timeout} min={45} max={600} onChange={setTimeoutValue} suffix="secunde" />
         </Row>
         <SaveBar
           dirty={

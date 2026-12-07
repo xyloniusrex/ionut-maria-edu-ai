@@ -41,7 +41,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from . import agents, visual_prompts
+from . import agents, markdown_outline, visual_prompts
 from .agents import AgentError
 from .subjects import SLIDE_ROLE_LABELS, ResolvedSubject
 

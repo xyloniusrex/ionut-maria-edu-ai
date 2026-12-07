@@ -173,8 +173,8 @@ container, deci aplicația poate scrie doar acolo, nicăieri altundeva.
   apeluri. Lângă mesaj apare un contor de secunde, iar lista de agenți arată
   exact la ce se lucrează. Dacă vrei rapid în loc de bogat: oprește agenții
   (Setări → Agenți), sau doar „Diagrame generate automat” / „Desene libere”.
-  Bugetul total (implicit 8 minute, `E_POST_PROCESS_TIMEOUT` după) se schimbă
-  din Setări → Agenți.
+  **Nu există un timp maxim de generare** — vezi
+  [Timeout-uri](#timeout-uri-de-ce-o-generare-lentă-nu-mai-e-întreruptă).
 - **„Legătura cu serverul s-a întrerupt” (`E_STREAM_TRUNCATED`)** — backend-ul
   a repornit în timpul generării. Se repornește singur la **orice** modificare
   a unui fișier din `backend/app`, deci apare mai ales dacă editezi codul în
@@ -322,7 +322,7 @@ singura opțiune. Se poate opri din Setări → Agenți.
 Totul, din **Setări → Agenți**: pornit/oprit cu totul (atunci fiecare material
 se face din exact un apel, ca înainte — de câteva ori mai rapid și mai ieftin,
 dar vizibil mai sărac), câte apeluri în paralel, câte reîncercări, modelul de
-rezervă, timeout-ul per subagent, bugetul total de după plan, și care tipuri de
+rezervă, timeout-ul per subagent, liniștea maximă admisă după plan, și care tipuri de
 material rămân pe calea cu un singur apel. Separat, **fiecare** dintre cei
 paisprezece agenți are propriul model, propria temperatură și propriul buget de
 tokeni, și poate fi oprit individual (cei fără de care nu există material sunt
@@ -659,6 +659,72 @@ leagă în una sau două linii nu se văd din formular.
 Pe lecții și povești semnătura e pusă în text *înainte* să ajungă în editor,
 nu la salvare — deci o vezi, și dacă o ștergi de acolo înainte să salvezi, nu
 e pusă înapoi.
+
+## Timeout-uri (de ce o generare lentă nu mai e întreruptă)
+
+Nu există nicio limită pentru cât poate dura o generare. Tot ce e limitat e
+**liniștea**: fiecare semn de viață resetează cronometrul, și singurul lucru
+care oprește o generare e să nu se mai întâmple nimic.
+
+Asta nu era așa, și diferența conta:
+
+| Ce se măsoară | Implicit | Ce o resetează |
+| --- | --- | --- |
+| Așteptarea până la **primul token** | 180s (sau 4× timeout-ul de amuțire) | — e o așteptare unică, înainte ca modelul să fi spus orice |
+| **Amuțirea** în mijlocul răspunsului | 45-60s (Setări → Model și conexiune) | orice token, inclusiv „gândirea” (`reasoning_content`) |
+| **Liniștea agenților** după plan | 240s (Setări → Agenți) | orice pas raportat de orice agent |
+| Un **apel de subagent** | 90s (Setări → Agenți) | — e un apel scurt, nu streaming: unul care n-a răspuns atât timp e blocat, nu lent |
+
+Trei lucruri reparate aici:
+
+- **Așteptarea până la primul token era pusă pe seama timeout-ului de
+  amuțire.** Apelul către NVIDIA se face leneș, la prima citire din stream,
+  deci acele secunde includeau conectarea, coada de la NVIDIA și tot timpul
+  în care modelul „gândește” înainte de prima literă. Un model de raționament
+  stă acolo 40-150 de secunde, iar unele nu trimit `reasoning_content` între
+  timp — pur și simplu tac și apoi răspund. Cu un timeout de 20s, generarea
+  era oprită înainte ca modelul să fi scris *orice*, iar eroarea dădea vina
+  pe model sau pe rețea.
+- **Minimul pentru timeout-ul de amuțire era 20s**, adică o valoare la care
+  generarea eșuează constant — iar mesajul de eroare al aplicației recomanda
+  el însuși „minim 60s”. O manetă care te lasă să alegi o valoare ce nu
+  funcționează nu e o setare, e o capcană. Minimul e acum 45s, peste orice
+  pauză măsurată a unui model de raționament.
+- **Bugetul de după plan era un timp total.** O prezentare cu treizeci de
+  pași, toți reușind, vizibil, unul după altul, era omorâtă în clipa în care
+  suma lor depășea bugetul — iar eșecul venea la final, după ce toți agenții
+  rulaseră deja, cel mai scump moment posibil. Un buget total nu poate
+  deosebi „merge, încet” de „s-a blocat”, și doar a doua stare merită
+  întreruptă. Acum se măsoară timpul de la ultimul pas raportat. Liniștea
+  rămâne mărginită oricum (fiecare apel de subagent are propriul termen,
+  paralelismul e plafonat, reîncercările sunt finite), deci un pipeline
+  blocat chiar tace — și tăcerea e ce se prinde aici.
+
+Regulile de mai sus au verificări care rulează fără rețea și fără framework
+de test (secunde, nu minute):
+
+```powershell
+docker compose exec backend python tests/timeouts.py
+npm run test:arrange            # în frontend/ — aritmetica de drag & drop
+```
+
+### Când ceva eșuează, scrie în log
+
+Până acum, o generare eșuată lăsa în fereastra cu `docker compose up` exact
+un `200 OK` — pentru că eroarea călătorește *înăuntrul* răspunsului NDJSON,
+nu ca un cod HTTP. Acum fiecare eroare se scrie și în log, cu codul ei și cu
+detaliul, iar nivelul de log al aplicației e configurat în `app/main.py` (fără
+el, fiecare `logger.info` din aplicație era scris și apoi aruncat — inclusiv
+liniile care explică de ce un slide a ieșit mai sărac).
+
+Și, legat: o eroare din codul aplicației nu mai e raportată ca eroare NVIDIA.
+Catch-all-ul final răspundea „Apelul către API-ul NVIDIA a eșuat” pentru
+*orice* excepție neprevăzută, inclusiv pentru un banal `NameError` din codul
+nostru — ceea ce trimite pe toată lumea să verifice cheia API și rețeaua, în
+timp ce vina stă într-un fișier editat acum zece minute. Acum se uită de unde
+vine excepția: din SDK-ul NVIDIA sau din transportul lui înseamnă
+`E_UPSTREAM_ERROR`; orice altceva e `E_INTERNAL`, o spune pe față, și se
+scrie în log cu traceback complet.
 
 ## Siguranța conținutului
 

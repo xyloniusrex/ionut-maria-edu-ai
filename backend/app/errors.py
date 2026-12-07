@@ -66,15 +66,17 @@ E_AUTH_MISSING = ErrorSpec(
 
 E_IDLE_TIMEOUT = ErrorSpec(
     code="E_IDLE_TIMEOUT",
-    what="Modelul nu a mai trimis niciun token de mai multe secunde, iar generarea a fost întreruptă.",
+    what="Modelul a amuțit în timpul generării și nu a mai trimis nimic, așa că generarea a fost oprită.",
     why=(
-        "Cheia API este validă — timeoutul nu are legătură cu validitatea ei. Fie modelul ales "
-        "este încărcat/lent chiar acum, fie timeoutul de inactivitate din Setări este prea mic "
-        "pentru rețeaua ta."
+        "Cheia API este validă — timeoutul nu are nicio legătură cu ea. Nu e vorba nici de o "
+        "generare lentă: cronometrul se resetează la fiecare semn de viață al modelului (inclusiv "
+        "la „gândire”), iar așteptarea până la primul token are propria limită, mult mai mare. "
+        "Deci modelul chiar s-a blocat, sau conexiunea a picat în mijlocul răspunsului."
     ),
     how=(
-        "Crește timeoutul din Setări (minim recomandat: 60s), sau alege un alt model din listă — "
-        "unele modele NVIDIA răspund constant mai lent, sau se blochează fără eroare."
+        "Încearcă din nou — de obicei merge a doua oară. Dacă se repetă cu același model, alege "
+        "altul din listă: unele modele NVIDIA se blochează fără să dea eroare. Timeoutul se poate "
+        "crește din Setări → Model și conexiune."
     ),
 )
 
@@ -184,14 +186,16 @@ E_STREAM_TRUNCATED = ErrorSpec(
 
 E_POST_PROCESS_TIMEOUT = ErrorSpec(
     code="E_POST_PROCESS_TIMEOUT",
-    what="Materialul a fost generat, dar pasul de după generare (diagrame, desene, imagini) nu s-a mai terminat.",
+    what="Agenții au încetat să mai raporteze orice activitate, așa că pasul de după generare a fost oprit.",
     why=(
-        "Subagentul de ilustrații a rămas blocat așteptând un răspuns de la NVIDIA care nu a mai venit — "
-        "acest pas rulează după ce textul e gata, deci generarea părea blocată pe „Se procesează”."
+        "Nu e vorba de o generare lentă: cronometrul se resetează la fiecare pas raportat de un "
+        "agent, deci o prezentare cu treizeci de pași rulează cât îi trebuie. A fost liniște "
+        "completă — cel mai probabil un subagent (de ilustrații sau de desen) a rămas blocat "
+        "așteptând un răspuns de la NVIDIA care nu a mai venit."
     ),
     how=(
-        "Încearcă din nou, sau oprește „Diagrame generate automat” / „Desene libere” din Setări "
-        "dacă se repetă — materialul se va genera fără ilustrații, dar mult mai repede."
+        "Încearcă din nou. Dacă se repetă, oprește „Diagrame generate automat” / „Desene libere” "
+        "din Setări — materialul se va genera fără ilustrații, dar fără pasul care se blochează."
     ),
 )
 
@@ -250,6 +254,20 @@ E_REFINE_UNSUPPORTED = ErrorSpec(
     what="Acest tip de material nu poate fi modificat prin cereri în clar.",
     why="Nu există încă o rețetă de modificare pentru acest tip de conținut.",
     how="Modifică materialul direct din editor și salvează.",
+)
+
+E_INTERNAL = ErrorSpec(
+    code="E_INTERNAL",
+    what="Generarea s-a oprit din cauza unei erori în aplicație, nu la NVIDIA.",
+    why=(
+        "Un bug în codul aplicației. Până acum astfel de erori erau raportate ca „apelul către "
+        "NVIDIA a eșuat”, ceea ce trimitea căutarea exact în direcția greșită."
+    ),
+    how=(
+        "Tipul exact al erorii e în „Detaliu” mai jos, iar urma completă (traceback) e în "
+        "fereastra cu „docker compose up”. Dacă ai actualizat aplicația recent, cel mai probabil "
+        "de acolo vine."
+    ),
 )
 
 E_UNKNOWN = ErrorSpec(

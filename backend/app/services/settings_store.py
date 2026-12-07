@@ -171,12 +171,25 @@ def update_plugin_settings(plugin_id: str, patch: dict) -> dict:
 # --- convenience wrappers, call-site ergonomics only ---
 
 DEFAULT_MODEL_TIMEOUT_SECONDS = 60
-# Timed the default model directly against the live NVIDIA endpoint: time-
-# to-first-token ~0.5s, worst inter-chunk gap ~1.6s across several content
-# types. Anything near that is a false "timeout" (E_IDLE_TIMEOUT) waiting
-# to happen the moment the network blips or a slower model is picked — 20s
-# is a floor, not a recommendation; the UI still suggests 60s.
-MIN_MODEL_TIMEOUT_SECONDS = 20
+# What this timeout means: how long the model may go *quiet* mid-stream.
+# It is not the total generation time, and (since the first-token wait got
+# its own, much longer allowance — see
+# `routers/generate._first_token_timeout`) it is not the wait for the
+# model to start, either.
+#
+# Timed the default model directly against the live NVIDIA endpoint:
+# time-to-first-token ~0.5s, worst inter-chunk gap ~1.6s across several
+# content types. But a *reasoning* model is a different shape: it emits
+# `reasoning_content` in bursts with real gaps between them, and the
+# measured gaps run to tens of seconds.
+#
+# The floor was 20s, which this app's own error message already called
+# too low ("minim recomandat: 60s"). That is a trap, not a floor: the
+# settings page let a teacher pick a number at which generation
+# reliably fails, and the failure then blamed NVIDIA. 45s is below the
+# recommendation but above every measured gap, so it is a floor in the
+# sense of "no value here can make a working model look broken".
+MIN_MODEL_TIMEOUT_SECONDS = 45
 
 
 def _clamp_timeout(value) -> int:
@@ -393,13 +406,20 @@ def fallback_model() -> str:
 #     call. Unlike the streamed main call (which has an *idle* timeout),
 #     these are short bounded calls — one that hasn't answered in a
 #     minute and a half is stuck, not slow.
-#   - "post_process_timeout_seconds": the budget for everything after the
-#     streamed plan arrives (all the agents, the sandboxed renders, the
-#     .pptx assembly). Replaces the hardcoded 240s in routers/generate.py.
-#     Measured: a five-slide science deck with three diagrams and two
-#     fallback-model rescues took 235s, so the old 240s budget would have
-#     failed a seven-slide one — and failing at the end, after every
-#     agent has already run, is the most expensive way to fail.
+#   - "post_process_timeout_seconds": how long everything after the
+#     streamed plan (all the agents, the sandboxed renders, the .pptx
+#     assembly) may report *nothing* before it counts as stalled. Time
+#     since the last agent step, not total time: it was a total, and a
+#     deck whose thirty steps were all succeeding visibly, one after
+#     another, got killed the moment their sum crossed the budget —
+#     failing at the end, after every agent has already run, is the most
+#     expensive way to fail, and "slow" was never the thing worth
+#     aborting. Measured: a five-slide science deck with three diagrams
+#     and two fallback-model rescues took 235s in total, while its
+#     longest single silence was one subagent call. See
+#     `routers/generate._stall_budget`, which also floors this at one
+#     call deadline plus a margin so the two settings cannot contradict
+#     each other.
 #   - "skills_off": skill ids that keep the single-call path even while
 #     the pipeline is on.
 #   - "fallback_model": after the configured retries, try one last time
@@ -417,7 +437,10 @@ AGENT_DEFAULTS = {
     "retries": 1,
     "fallback_model": True,
     "call_timeout_seconds": 90,
-    "post_process_timeout_seconds": 480,
+    # A stall threshold now, not a total — 480s of *complete silence* was
+    # never the intent, and waiting eight minutes to report a wedged
+    # pipeline is its own kind of broken.
+    "post_process_timeout_seconds": 240,
     "skills_off": [],
 }
 
