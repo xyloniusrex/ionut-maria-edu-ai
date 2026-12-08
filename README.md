@@ -251,7 +251,11 @@ aplicația **măsoară singură**, pe cheia ta (`services/model_finder.py`):
 
 Din modelele care trec tot, **modelul implicit** devine primul din catalog
 (dacă nu ai ales tu unul în Setări), iar **modelul de rezervă** al agenților
-devine cel care „gândește” cel mai puțin. Se recomandă doar modele din catalog
+devine cel marcat în catalog pentru asta (Nemotron 3 Ultra); doar dacă acela
+nu trece, rezerva devine modelul care „gândește” cel mai puțin. Un model care a
+picat la căutarea precedentă nu e promovat, chiar dacă de data asta trece: un
+model mic marca `7 + 5 = 11` și a fost ales o dată doar pentru că a nimerit
+răspunsul. Se recomandă doar modele din catalog
 (alese de un om pentru conținut școlar): testul arată dacă un model
 *funcționează*, nu cât de bine scrie pentru copii — la primul test, un model
 mic de **programare** câștiga doar pentru că era cel mai rapid. Modelele noi

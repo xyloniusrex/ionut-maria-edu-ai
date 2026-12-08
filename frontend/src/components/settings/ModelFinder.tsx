@@ -103,8 +103,10 @@ export default function ModelFinder({ defaultModel, onUseAsDefault }: Props) {
           Testează pe cheia ta fiecare model de chat din NVIDIA NIM: dacă răspunde sau rămâne blocat, și
           — de două ori — dacă scrie corect o întrebare de quiz în română (cu diacritice și răspunsul
           corect la o adunare), cât durează și dacă își consumă tot bugetul „gândind”. Dintre modelele
-          din catalog care trec tot, primul devine modelul implicit (dacă nu ai ales tu unul), iar cel
-          care „gândește” cel mai puțin devine modelul de rezervă al agenților. Modelele noi, din afara
+          din catalog care trec tot, primul devine modelul implicit (dacă nu ai ales tu unul), iar
+          modelul de rezervă al agenților este cel marcat în catalog pentru asta; doar dacă acela nu
+          trece, rezerva devine modelul care „gândește” cel mai puțin. Un model care a picat la căutarea
+          precedentă nu e promovat, chiar dacă de data asta trece. Modelele noi, din afara
           catalogului, apar ca „găsit automat” dar nu sunt alese singure: testul arată dacă un model
           funcționează, nu cât de bine scrie pentru copii — asta rămâne decizia ta. Rulează singură
           când rezultatele lipsesc, sunt mai vechi de o săptămână sau schimbi cheia.
