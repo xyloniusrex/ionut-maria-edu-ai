@@ -339,8 +339,9 @@ def _attempt_models(model: str) -> List[str]:
     both attempts, so the whole generation failed on a model that answers
     other prompts fine."""
     models = [model] * EMPTY_RESPONSE_ATTEMPTS
-    if settings_store.get_agent_settings()["fallback_model"] and model != agents.STRUCTURED:
-        models[-1] = agents.STRUCTURED
+    fallback = agents.structured_model()
+    if settings_store.get_agent_settings()["fallback_model"] and model != fallback:
+        models[-1] = fallback
     return models
 
 

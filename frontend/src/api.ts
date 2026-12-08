@@ -13,6 +13,51 @@ export interface ModelInfo {
   // (see backend/app/services/catalog.py). Such a model hangs rather than
   // erroring, so the picker has to say so up front.
   responsive?: boolean;
+  // Found by the model finder on this key but not in the curated catalog.
+  discovered?: boolean;
+  // What the model finder measured on this key (absent = not probed).
+  probe?: ModelProbe;
+}
+
+/** One of the model finder's task runs: a Romanian quiz question for
+ * "a + b", graded mechanically (see backend/app/services/model_finder.py). */
+export interface ModelProbeRun {
+  verdict: string;
+  detail?: string;
+  seconds: number | null;
+  tool_call?: boolean;
+  finish_reason?: string | null;
+  reasoning_chars?: number;
+  diacritics?: boolean;
+}
+
+export interface ModelProbe {
+  id: string;
+  verdict: string;
+  // Romanian label for `verdict`, filled in by /api/models.
+  verdict_label?: string;
+  detail?: string;
+  responsive?: boolean;
+  supports_tools?: boolean;
+  diacritics?: boolean;
+  first_token_seconds?: number;
+  task_seconds?: number | null;
+  reasoning_chars?: number;
+  runs?: ModelProbeRun[];
+}
+
+export interface ProbeStatus {
+  running: boolean;
+  done?: number;
+  total?: number;
+  skipped?: number;
+  current?: string[];
+  error?: string | null;
+  probed_at: number | null;
+  stale: boolean;
+  recommended: { default: string; fallback: string };
+  models?: Record<string, ModelProbe>;
+  verdicts?: Record<string, string>;
 }
 
 // Was a closed 5-literal union — now server-driven via fetchSkills() so a
@@ -667,8 +712,28 @@ async function handleJson<T>(res: Response): Promise<T> {
   return res.json();
 }
 
-export async function fetchModels(): Promise<{ models: ModelInfo[]; live_available: string[] | null }> {
+export interface ModelsResponse {
+  models: ModelInfo[];
+  live_available: string[] | null;
+  // The model the sidebar starts on: the saved default, else the model
+  // finder's pick, else the catalog's.
+  default: string;
+  probe: ProbeStatus;
+}
+
+export async function fetchModels(): Promise<ModelsResponse> {
   const res = await fetch(`${API_BASE}/api/models`);
+  return handleJson(res);
+}
+
+export async function fetchProbe(): Promise<ProbeStatus> {
+  const res = await fetch(`${API_BASE}/api/models/probe`);
+  return handleJson(res);
+}
+
+/** Starts a fresh model search in the background; poll fetchProbe(). */
+export async function startProbe(): Promise<ProbeStatus> {
+  const res = await fetch(`${API_BASE}/api/models/probe`, { method: "POST" });
   return handleJson(res);
 }
 

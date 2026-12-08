@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,6 +8,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from .config import settings
 from .routers import generate, memories, models, plugins, settings as settings_router
 from .routers import skills, terminal
+from .services import model_finder
 
 # Without this, every `logger.info` in this app is dropped: uvicorn
 # configures its own loggers and leaves the root logger at WARNING, so
@@ -27,7 +29,17 @@ logging.basicConfig(
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-app = FastAPI(title="Asistent Educațional AI", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Re-measures the models in the background when the stored results
+    # are missing, older than a week, or from a different key. A no-op
+    # otherwise — so the dev server's reload-on-save does not re-probe.
+    model_finder.start()
+    yield
+
+
+app = FastAPI(title="Asistent Educațional AI", version="0.1.0", lifespan=lifespan)
 
 if "*" in settings.cors_origins:
     logging.getLogger(__name__).warning(

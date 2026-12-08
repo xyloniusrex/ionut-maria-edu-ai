@@ -176,12 +176,30 @@ CURATED_MODELS = [
 
 DEFAULT_MODEL_ID = CURATED_MODELS[0]["id"]
 
+# Everything below prefers what `model_finder` *measured on this key* over
+# the hand-written flags above, which are only the fallback for a model
+# the finder has not probed (no probe yet, or a free-typed custom id).
+# Imported lazily: this module stays a leaf that anything can import.
+
+
+def default_model_id() -> str:
+    """The model a generation uses when the teacher has not picked one:
+    the finder's recommendation, else the curated default."""
+    from . import model_finder
+
+    return model_finder.recommended("default") or DEFAULT_MODEL_ID
+
 
 def supports_tools(model_id: str) -> bool:
-    """Whether `model_id` is empirically verified to honor forced
-    tool_choice on this account. Anything not in the curated list
-    (including a free-typed custom model ID) defaults to False — the safe,
-    already-proven free-text + JSON-extraction path."""
+    """Whether `model_id` honours a forced tool_choice. Measured on this
+    key when the finder has probed it; otherwise the curated flag; and
+    False for anything unknown — the safe, already-proven free-text +
+    JSON-extraction path."""
+    from . import model_finder
+
+    probe = model_finder.measured(model_id)
+    if probe is not None:
+        return bool(probe.get("supports_tools"))
     for model in CURATED_MODELS:
         if model["id"] == model_id:
             return bool(model.get("supports_tools"))
@@ -189,9 +207,14 @@ def supports_tools(model_id: str) -> bool:
 
 
 def is_responsive(model_id: str) -> bool:
-    """Whether `model_id` answered at all in the last probe. A free-typed
-    custom model ID defaults to True: it hasn't been measured, and
-    pre-emptively warning about an unprobed model would be a guess."""
+    """Whether `model_id` answered at all. Measured when probed;
+    otherwise the curated flag; a free-typed unknown id defaults to True:
+    pre-emptively warning about an unmeasured model would be a guess."""
+    from . import model_finder
+
+    probe = model_finder.measured(model_id)
+    if probe is not None:
+        return bool(probe.get("responsive"))
     for model in CURATED_MODELS:
         if model["id"] == model_id:
             return bool(model.get("responsive"))

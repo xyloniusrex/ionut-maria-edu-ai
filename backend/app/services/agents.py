@@ -54,7 +54,22 @@ MAIN = "main"
 # call it answered in seconds and never spiralled into hidden reasoning,
 # which the catalog default demonstrably does. Not the teacher's choice,
 # because this call's output is a spec, not content.
+#
+# This is now only the built-in answer: `structured_model()` prefers the
+# model finder's measured pick (services/model_finder.py), and roles
+# default to the `AUTO_STRUCTURED` sentinel so they follow it.
 STRUCTURED = "nvidia/nemotron-3-ultra-550b-a55b"
+
+# A role model meaning "whatever `structured_model()` says right now".
+AUTO_STRUCTURED = "structured"
+
+
+def structured_model() -> str:
+    """The model for structured roles and the fallback attempt: the most
+    predictable model the finder measured on this key, else `STRUCTURED`."""
+    from . import model_finder
+
+    return model_finder.recommended("fallback") or STRUCTURED
 
 # The ceiling for `call`'s budget growth after an attempt that spent its
 # whole budget thinking. Only reached by a call that already failed that
@@ -203,7 +218,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="visual",
         skills=("prezentare",),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.2,
         default_max_tokens=2048,
     ),
@@ -217,7 +232,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="review",
         skills=("prezentare",),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.2,
         default_max_tokens=4096,
     ),
@@ -241,7 +256,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="review",
         skills=("lectie", "poveste"),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.3,
         default_max_tokens=3072,
     ),
@@ -267,7 +282,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="review",
         skills=("quiz",),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.1,
         default_max_tokens=2048,
     ),
@@ -280,7 +295,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="visual",
         skills=("lectie", "poveste"),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.2,
         default_max_tokens=2048,
     ),
@@ -293,7 +308,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="visual",
         skills=("prezentare", "lectie", "poveste"),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.3,
         default_max_tokens=3072,
     ),
@@ -361,6 +376,8 @@ def resolve(role_id: str, main_model: str = "") -> RoleConfig:
     stored = settings_store.get_agent_role(role_id)
 
     model = str(stored.get("model") or spec.default_model).strip()
+    if model == AUTO_STRUCTURED:
+        model = structured_model()
     if model in (MAIN, "", "auto"):
         model = (main_model or "").strip() or (
             spec.default_model if spec.default_model != MAIN else settings_store.fallback_model()
@@ -516,14 +533,15 @@ async def call(
     # and five per-slide writers failing that way in a row is a visibly
     # poorer deck. The teacher's chosen model still writes everything it
     # can; it just stops being the only option.
-    use_fallback = attempts is None and pipeline["fallback_model"] and config.model != STRUCTURED
+    fallback_model = structured_model()
+    use_fallback = attempts is None and pipeline["fallback_model"] and config.model != fallback_model
     cold = use_fallback and _is_cold(role_id, config.model)
     if cold:
-        attempt_models = [STRUCTURED] * total_attempts
+        attempt_models = [fallback_model] * total_attempts
     else:
         attempt_models = [config.model] * total_attempts
         if use_fallback:
-            attempt_models.append(STRUCTURED)
+            attempt_models.append(fallback_model)
 
     trace.event(
         step,
@@ -705,6 +723,9 @@ def manifest() -> dict:
         "plan_role_by_skill": PLAN_ROLE_BY_SKILL,
         "model_choices": [
             {"value": MAIN, "label": "Modelul ales la generare"},
-            {"value": STRUCTURED, "label": "Nemotron 3 Ultra (recomandat pentru pași structurați)"},
+            {
+                "value": AUTO_STRUCTURED,
+                "label": f"Cel mai de încredere, găsit automat (acum: {structured_model()})",
+            },
         ],
     }
