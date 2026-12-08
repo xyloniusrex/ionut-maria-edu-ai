@@ -1,14 +1,17 @@
 import asyncio
 import codecs
 import json
+import logging
 import os
 
 import ptyprocess
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..config import settings
 from ..services import settings_store, shell_profile
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.get("/api/terminal")
@@ -39,6 +42,13 @@ async def terminal_ws(websocket: WebSocket):
     NVIDIA API, inspect generated files), so it intentionally does not
     sandbox the shell itself. Do not expose this port to the public internet.
 
+    Browsers do not apply CORS to websockets, so without the Origin check
+    below any page the teacher visits could open this socket and get a
+    root shell. Browsers always send a truthful Origin on a websocket
+    handshake; a missing one means a non-browser client, which is refused
+    too — anything on this machine that can run one can already open a
+    shell with `docker compose exec`.
+
     The shell is fish when the image has it (Settings -> Terminal), for
     its autosuggestions and completion: both are rendered by the shell
     into the pty, so they arrive in the browser as plain terminal output
@@ -46,6 +56,13 @@ async def terminal_ws(websocket: WebSocket):
     `services/shell_profile.py` for the profile and the seeded history
     that make those suggestions useful on a fresh container.
     """
+    origin = (websocket.headers.get("origin") or "").rstrip("/")
+    if origin not in settings.origins:
+        logger.warning("refused terminal websocket from origin %r", origin or "(none)")
+        # Closing before accept() rejects the handshake with HTTP 403.
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
 
     config = settings_store.get_terminal_settings()

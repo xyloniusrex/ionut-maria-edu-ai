@@ -2,6 +2,7 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import settings
 from .routers import generate, memories, models, plugins, settings as settings_router
@@ -28,15 +29,22 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 app = FastAPI(title="Asistent Educațional AI", version="0.1.0")
 
-origins = ["*"] if settings.cors_origins == "*" else settings.cors_origins.split(",")
+if "*" in settings.cors_origins:
+    logging.getLogger(__name__).warning(
+        "CORS_ORIGINS=* is ignored (it let any website use this backend); allowing only %s",
+        ", ".join(settings.origins),
+    )
 
+# Order matters: the host check is added last so it runs first, before
+# CORS has a chance to answer a rebinding attacker's preflight.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=settings.origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.hosts)
 
 app.include_router(models.router)
 app.include_router(generate.router)
