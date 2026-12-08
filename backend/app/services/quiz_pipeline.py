@@ -308,6 +308,15 @@ async def build_quiz(
 
     async def write(brief: QuestionBrief) -> Optional[dict]:
         q_trace = trace.child(f"question-{brief.index + 1}", f"Întrebarea {brief.index + 1}")
+        def usable(data: dict) -> None:
+            # Checked inside the agent's retry loop: an answer with one
+            # option or no question text used to come back "ok" (a green
+            # tick in the agent list) and then be dropped here, leaving
+            # the teacher with four questions out of five planned and no
+            # failure shown anywhere.
+            if _normalize_question(data, options_wanted, explanations) is None:
+                raise ValueError("întrebare inutilizabilă (fără text sau cu mai puțin de 2 variante)")
+
         async with gate:
             try:
                 data = await agents.call_json(
@@ -318,6 +327,7 @@ async def build_quiz(
                     tool=tool,
                     trace=q_trace,
                     step="write",
+                    validate=usable,
                 )
                 question = _normalize_question(data, options_wanted, explanations)
                 steps.append(

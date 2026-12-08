@@ -31,6 +31,7 @@ refined artifact is saved by exactly the code path a hand-edited one is.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
@@ -132,6 +133,16 @@ _DECK_TOOL = {
 }
 
 
+# The labels `_render_deck` writes, as they come back when a model copies
+# them into the fields it returns. Defined before both deck functions;
+# the quiz's equivalents live next to `_parse_quiz`.
+_SLIDE_LABEL = re.compile(r"^\s*SLIDE\s+\d+\s*[:.)-]\s*", re.IGNORECASE)
+_BULLET_LABEL = re.compile(r"^-\s+")
+_NOTES_LABEL = re.compile(r"^\s*NOTIȚĂ\s*:\s*", re.IGNORECASE)
+_TITLE_LABEL = re.compile(r"^\s*TITLU\s*:\s*", re.IGNORECASE)
+_SUBTITLE_LABEL = re.compile(r"^\s*SUBTITLU\s*:\s*", re.IGNORECASE)
+
+
 def _render_deck(envelope: dict) -> str:
     outline = envelope.get("outline") or {}
     lines = [f"TITLU: {outline.get('title', '')}"]
@@ -167,9 +178,13 @@ def _parse_deck(raw: str, envelope: dict) -> dict:
             continue
         # Cleaned the same way a generated heading is: a model filling a
         # structured field still occasionally prefixes it with "## ".
-        heading = markdown_outline.clean_heading(raw_slide.get("heading"))
+        # And the "SLIDE n:" label `_render_deck` showed it is stripped
+        # too — echoed back (measured: on every slide of a refined deck),
+        # it ended up on the slide itself and broke the by-heading match
+        # below, so every slide also lost the teacher's box layout.
+        heading = _SLIDE_LABEL.sub("", markdown_outline.clean_heading(raw_slide.get("heading")))
         bullets = [
-            " ".join(str(b).split())
+            _BULLET_LABEL.sub("", " ".join(str(b).split()))
             for b in (raw_slide.get("bullets") or [])
             if str(b).strip()
         ][:_MAX_BULLETS]
@@ -178,7 +193,7 @@ def _parse_deck(raw: str, envelope: dict) -> dict:
         source = by_heading.get(markdown_outline.plain_text(heading).strip().lower())
         previous = current[source] if source is not None else {}
         slide = {"heading": heading, "bullets": bullets}
-        notes = _text_field(raw_slide, "notes")
+        notes = _NOTES_LABEL.sub("", _text_field(raw_slide, "notes").strip())
         if notes:
             slide["notes"] = " ".join(notes.split())
         elif previous.get("notes"):
@@ -192,9 +207,9 @@ def _parse_deck(raw: str, envelope: dict) -> dict:
         raise RefineError("Răspunsul nu conține niciun slide.")
 
     outline = {
-        "title": markdown_outline.clean_heading(_text_field(payload, "title"))
+        "title": _TITLE_LABEL.sub("", markdown_outline.clean_heading(_text_field(payload, "title")))
         or (envelope.get("outline") or {}).get("title", ""),
-        "subtitle": " ".join(_text_field(payload, "subtitle").split()),
+        "subtitle": _SUBTITLE_LABEL.sub("", " ".join(_text_field(payload, "subtitle").split())),
         "slides": slides,
     }
     previous_boxes = (envelope.get("outline") or {}).get("boxes")
@@ -259,14 +274,38 @@ def _render_quiz(envelope: dict) -> str:
     return "\n".join(lines)
 
 
+# `_render_quiz` shows the model labelled lines ("ÎNTREBAREA 3: ...",
+# "  [CORECT] 0. 8"), and models copy those labels back into the fields
+# they return — measured: every question of a refined quiz came back
+# prefixed "ÎNTREBAREA n:" and its options as "0. 8", "1. 22", which the
+# quiz player then shows to the children.
+_QUESTION_LABEL = re.compile(r"^\s*ÎNTREBAREA\s+\d+\s*[:.)-]\s*", re.IGNORECASE)
+_CORRECT_LABEL = re.compile(r"^\s*\[CORECT\]\s*", re.IGNORECASE)
+_EXPLANATION_LABEL = re.compile(r"^\s*EXPLICAȚIE\s*:\s*", re.IGNORECASE)
+_OPTION_INDEX = re.compile(r"^(\d+)\.\s+")
+
+
+def _strip_option_indexes(options: List[str]) -> List[str]:
+    """Removes "0. " / "1. " prefixes only when *every* option carries its
+    own index in order — the shape of an echoed label. A genuine answer
+    that happens to start with a number ("5. clasa") is left alone."""
+    options = [_CORRECT_LABEL.sub("", o) for o in options]
+    matches = [_OPTION_INDEX.match(o) for o in options]
+    if all(m and int(m.group(1)) == i for i, m in enumerate(matches)):
+        return [o[m.end():] for o, m in zip(options, matches)]
+    return options
+
+
 def _parse_quiz(raw: str, envelope: dict) -> dict:
     payload = _as_object(raw)
     questions: List[dict] = []
     for raw_question in payload.get("questions") or []:
         if not isinstance(raw_question, dict):
             continue
-        text = " ".join(str(raw_question.get("question") or "").split())
-        options = [" ".join(str(o).split()) for o in (raw_question.get("options") or []) if str(o).strip()]
+        text = _QUESTION_LABEL.sub("", " ".join(str(raw_question.get("question") or "").split()))
+        options = _strip_option_indexes(
+            [" ".join(str(o).split()) for o in (raw_question.get("options") or []) if str(o).strip()]
+        )
         if not text or len(options) < 2:
             continue
         try:
@@ -281,16 +320,16 @@ def _parse_quiz(raw: str, envelope: dict) -> dict:
             # teaches children the wrong thing.
             "correct_index": max(0, min(len(options) - 1, correct)),
         }
-        explanation = _text_field(raw_question, "explanation")
+        explanation = _EXPLANATION_LABEL.sub("", _text_field(raw_question, "explanation").strip())
         if explanation:
-            question["explanation"] = explanation.strip()
+            question["explanation"] = explanation
         questions.append(question)
 
     if not questions:
         raise RefineError("Răspunsul nu conține nicio întrebare validă.")
     return {
         "quiz": {
-            "title": " ".join(_text_field(payload, "title").split())
+            "title": _TITLE_LABEL.sub("", " ".join(_text_field(payload, "title").split()))
             or (envelope.get("quiz") or {}).get("title", ""),
             "questions": questions,
         },

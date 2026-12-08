@@ -56,6 +56,12 @@ MAIN = "main"
 # because this call's output is a spec, not content.
 STRUCTURED = "nvidia/nemotron-3-ultra-550b-a55b"
 
+# The ceiling for `call`'s budget growth after an attempt that spent its
+# whole budget thinking. Only reached by a call that already failed that
+# way twice; an ordinary call never asks for more than its role's own
+# max_tokens.
+MAX_GROWN_BUDGET = 16384
+
 
 class AgentError(RuntimeError):
     """A subagent call that produced nothing usable. Every pipeline treats
@@ -479,9 +485,16 @@ async def call(
     trace: Trace = NULL_TRACE,
     step: str = "",
     attempts: Optional[int] = None,
+    check: Optional[Callable[[str], None]] = None,
 ) -> str:
     """Runs one subagent call and returns its raw text (a forced tool
     call's JSON arguments, or the message content).
+
+    `check`, when given, is run on every non-empty answer inside the
+    retry loop and raises `ValueError` for one that cannot be used. Such
+    an answer is a failed attempt like an empty one — retried, then given
+    to the fallback model — instead of being returned as a success the
+    caller then has to quietly throw away.
 
     Raises `AgentError` — never anything else — when the call fails every
     attempt, so a caller can degrade that one unit of work without
@@ -525,6 +538,12 @@ async def call(
     )
     started = time.monotonic()
     last_error: Optional[Exception] = None
+    # Grows when an attempt comes back empty *because it hit the limit*:
+    # a reasoning model that spent the whole budget thinking will do so
+    # again with the same budget (measured: three identical empty
+    # attempts in a row), so retrying unchanged only burns time. Doubling
+    # gives the retry room to finish its thinking and still answer.
+    budget = config.max_tokens
 
     for attempt, attempt_model in enumerate(attempt_models):
         try:
@@ -544,10 +563,11 @@ async def call(
                 model=attempt_model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 temperature=config.temperature,
-                max_tokens=config.max_tokens,
+                max_tokens=budget,
                 **kwargs,
             )
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
             raw = (
                 message.tool_calls[0].function.arguments
                 if getattr(message, "tool_calls", None)
@@ -557,7 +577,13 @@ async def call(
                 # Same failure mode the main call retries for (see
                 # EMPTY_RESPONSE_ATTEMPTS in routers/generate.py): a
                 # reasoning model can spend its whole budget thinking.
+                if choice.finish_reason == "length":
+                    spent = budget
+                    budget = min(budget * 2, MAX_GROWN_BUDGET)
+                    raise AgentError(f"răspuns gol (toți cei {spent} tokeni s-au dus pe gândire)")
                 raise AgentError("răspuns gol")
+            if check is not None:
+                check(raw)
             _note_success(role_id, attempt_model)
             elapsed = round(time.monotonic() - started, 1)
             trace.event(
@@ -591,15 +617,30 @@ async def call(
     raise AgentError(f"{role_id}: {last_error}")
 
 
-async def call_json(role_id: str, system: str, user: str, **kwargs) -> dict:
+async def call_json(
+    role_id: str,
+    system: str,
+    user: str,
+    *,
+    validate: Optional[Callable[[dict], None]] = None,
+    **kwargs,
+) -> dict:
     """`call`, parsed as JSON. A model that wrapped its JSON in prose is
-    handled by `json_extract`; anything still unparseable is an
-    `AgentError` like any other failure of that call."""
-    raw = await call(role_id, system, user, **kwargs)
-    try:
-        return extract_json(raw)
-    except ValueError as exc:
-        raise AgentError(f"{role_id}: JSON invalid ({exc})") from exc
+    handled by `json_extract`. Unparseable JSON — and, with `validate`,
+    JSON the caller cannot use (`validate` raises `ValueError`) — is a
+    failed attempt inside `call`'s retry loop, so it is retried and only
+    reported "ok" once an answer actually passes."""
+
+    def check(raw: str) -> None:
+        try:
+            data = extract_json(raw)
+        except ValueError as exc:
+            raise AgentError(f"JSON invalid ({exc})") from exc
+        if validate is not None:
+            validate(data)
+
+    raw = await call(role_id, system, user, check=check, **kwargs)
+    return extract_json(raw)
 
 
 def main_call_config(skill_id: str, requested_model: str, fallback_temperature: float, fallback_max_tokens: int) -> dict:
