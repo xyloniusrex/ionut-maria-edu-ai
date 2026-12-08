@@ -96,6 +96,13 @@ CURATED_MODELS = [
         "good_for": ["lectie", "prezentare"],
         "supports_tools": True,
         "responsive": True,
+        # Preferred by the model finder as the agents' fallback (structured
+        # steps, the quiz answer checker among them) whenever it passes:
+        # measured reliable on bounded JSON work (see the docstring), and a
+        # human call the probe alone cannot make — left to "least
+        # reasoning", it once promoted a 4B model that had marked
+        # 7 + 5 = 11 in two earlier probes.
+        "fallback": True,
     },
     # `good_for` stays empty for these three: tool-calling and
     # responsiveness were measured, but how good their Romanian

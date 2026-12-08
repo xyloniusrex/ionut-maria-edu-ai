@@ -1970,9 +1970,23 @@ button.chip.chip-on {
   vertical-align: top;
   white-space: nowrap;
 }
+/* Model ids and verdict details wrap, so the table fits the settings
+   column and the "Folosește implicit" button stays on screen. */
+.finder-table td:nth-child(1) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 180px;
+}
+.finder-table td:nth-child(1) code {
+  font-size: 0.8rem;
+}
 .finder-table td:nth-child(2) {
   white-space: normal;
-  min-width: 160px;
+  min-width: 120px;
+}
+.finder-table td:last-child button {
+  padding: 4px 8px;
+  font-size: 0.75rem;
 }
 .finder-table th {
   color: var(--text-dim);
@@ -1980,13 +1994,13 @@ button.chip.chip-on {
 }
 .finder-detail {
   font-size: 0.75rem;
-  max-width: 320px;
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .finder-badge {
   display: inline-block;
-  margin-left: 6px;
+  margin: 4px 6px 0 0;
   padding: 0 6px;
   border: 1px solid var(--accent);
   color: var(--accent);

@@ -49,7 +49,7 @@ const GROUPS: Group[] = [
     id: "provider",
     label: "Model și conexiune",
     emoji: "🔌",
-    keywords: "cheie api nvidia token model implicit timeout secunde conexiune catalog",
+    keywords: "cheie api nvidia token model implicit timeout secunde conexiune catalog căutare automată caută modele găsit automat rezervă",
     render: (props) => <ProviderSection {...props} />,
   },
   {

@@ -403,34 +403,77 @@ async def _probe_model(client: AsyncOpenAI, model: str) -> dict:
     return entry
 
 
-def _recommend(models: Dict[str, dict], previous_default: str, curated_order: List[str]) -> dict:
+# How many past verdicts each model keeps, oldest first.
+HISTORY_LENGTH = 5
+
+
+def _trusted(model: dict) -> bool:
+    """Passed the probe before this one too (or there was none). Two
+    sample questions are a small test: a model measured marking
+    7 + 5 = 11 in two probes passed the third by luck, and — being the
+    model that "reasoned least" — was promoted to answer checker. A model
+    is only *newly* recommended once it has passed twice in a row."""
+    history = model.get("history") or []
+    return len(history) < 2 or history[-2] == "works"
+
+
+def _recommend(models: Dict[str, dict], previous: dict, curated: List[dict]) -> dict:
     """Which passing models to recommend.
 
     Only models a human vetted for this app's content (the curated
-    catalog, `curated_order`, best first) are recommended while any of
-    them passes. The probe measures whether a model works, not how well
-    it writes for children — and ranking by speed alone proved it: the
-    first run recommended a small *coding* model, because it answered one
-    sum fastest. Discovered models are still offered in the picker; they
-    are only recommended when no curated model passes at all.
+    catalog, best first) are recommended while any of them passes. The
+    probe measures whether a model works, not how well it writes for
+    children — and ranking by speed alone proved it: the first run
+    recommended a small *coding* model, because it answered one sum
+    fastest. Discovered models are still offered in the picker; they are
+    only recommended when no curated model passes at all.
 
-    The default is the first passer in catalog order, and a previous
-    default that still passes is kept, so a re-probe never swaps the
-    model over noise. The fallback is the passer with the least hidden
-    reasoning (the most predictable on bounded JSON work), preferably not
-    the default — a fallback that is the same model is no fallback."""
+    Default: the previous one while it still passes (a re-probe never
+    swaps the model over noise), else the first trusted passer in catalog
+    order.
+
+    Fallback — the model for structured steps, the quiz answer checker
+    among them: the first trusted passer the catalog marks `fallback` (a
+    human call, like `good_for`), else the previous fallback while it is
+    still a trusted passer, else the trusted passer with the least hidden
+    reasoning. "Least
+    reasoning" is only the last resort because on its own it favours tiny
+    models that do not reason at all. Never the default when anything
+    else qualifies: a fallback that is the same model is no fallback."""
     good = {
         m["id"]: m for m in models.values()
         if m.get("verdict") == "works" and m.get("supports_tools") and m.get("diacritics")
     }
-    vetted = [good[i] for i in curated_order if i in good]
+    order = [c["id"] for c in curated]
+    vetted = [good[i] for i in order if i in good]
     pool = vetted or sorted(good.values(), key=lambda m: m.get("task_seconds") or 1e9)
     if not pool:
         return {"default": "", "fallback": ""}
-    default = previous_default if any(m["id"] == previous_default for m in pool) else pool[0]["id"]
-    fallback = sorted(
-        pool, key=lambda m: (m["id"] == default, m.get("reasoning_chars") or 0, m.get("task_seconds") or 1e9)
-    )[0]["id"]
+    in_pool = {m["id"] for m in pool}
+    trusted = [m for m in pool if _trusted(m)] or pool
+
+    default = previous.get("default", "")
+    if default not in in_pool:
+        default = trusted[0]["id"]
+
+    # Fallback candidates: trusted, and not the default. None left means
+    # the default doubles as fallback — retrying on a model with a record
+    # beats handing the answer checker to one without.
+    others = [m for m in trusted if m["id"] != default]
+    if not others:
+        return {"default": default, "fallback": default}
+    other_ids = {m["id"] for m in others}
+    marked = [c["id"] for c in curated if c.get("fallback") and c["id"] in other_ids]
+    if marked:
+        # The human mark comes first — before stability, so a poor pick
+        # stored by an older version of this rule is not kept forever.
+        fallback = marked[0]
+    elif previous.get("fallback") in other_ids:
+        fallback = previous["fallback"]
+    else:
+        fallback = sorted(
+            others, key=lambda m: (m.get("reasoning_chars") or 0, m.get("task_seconds") or 1e9)
+        )[0]["id"]
     return {"default": default, "fallback": fallback}
 
 
@@ -477,11 +520,11 @@ async def _run() -> None:
         from .catalog import CURATED_MODELS  # lazy: catalog imports this module lazily too
 
         previous = results() or {}
-        recommended_models = _recommend(
-            found,
-            (previous.get("recommended") or {}).get("default", ""),
-            [m["id"] for m in CURATED_MODELS],
-        )
+        for model_id, entry in found.items():
+            before = (previous.get("models") or {}).get(model_id) or {}
+            past = before.get("history") or ([before["verdict"]] if before.get("verdict") else [])
+            entry["history"] = (past + [entry["verdict"]])[-HISTORY_LENGTH:]
+        recommended_models = _recommend(found, previous.get("recommended") or {}, CURATED_MODELS)
         _write(
             {
                 "key": _key_fingerprint(key),

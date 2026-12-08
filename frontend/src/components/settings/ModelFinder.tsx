@@ -83,12 +83,17 @@ export default function ModelFinder({ defaultModel, onUseAsDefault }: Props) {
   };
 
   const verdicts = status?.verdicts || {};
+  const recommended = status?.recommended || { default: "", fallback: "" };
+  // The models in use lead the table (the recommended default, then the
+  // agents' fallback); the rest follow by verdict, then speed.
+  const pinned = (id: string) => (id === recommended.default ? 0 : id === recommended.fallback ? 1 : 2);
   const rows: ModelProbe[] = Object.values(status?.models || {}).sort(
     (a, b) =>
-      (ORDER[a.verdict] ?? 9) - (ORDER[b.verdict] ?? 9) || (a.task_seconds ?? 1e9) - (b.task_seconds ?? 1e9)
+      pinned(a.id) - pinned(b.id) ||
+      (ORDER[a.verdict] ?? 9) - (ORDER[b.verdict] ?? 9) ||
+      (a.task_seconds ?? 1e9) - (b.task_seconds ?? 1e9)
   );
   const working = rows.filter((r) => r.verdict === "works").length;
-  const recommended = status?.recommended || { default: "", fallback: "" };
 
   return (
     <Section
@@ -97,11 +102,12 @@ export default function ModelFinder({ defaultModel, onUseAsDefault }: Props) {
         <>
           Testează pe cheia ta fiecare model de chat din NVIDIA NIM: dacă răspunde sau rămâne blocat, și
           — de două ori — dacă scrie corect o întrebare de quiz în română (cu diacritice și răspunsul
-          corect la o adunare), cât durează și dacă își consumă tot bugetul „gândind”. Cel mai rapid
-          model care trece tot devine modelul implicit (dacă nu ai ales tu unul), iar cel mai
-          previzibil devine modelul de rezervă al agenților. Rulează singură când rezultatele lipsesc,
-          sunt mai vechi de o săptămână sau schimbi cheia. Nu judecă cât de bine scrie — asta rămâne
-          decizia ta.
+          corect la o adunare), cât durează și dacă își consumă tot bugetul „gândind”. Dintre modelele
+          din catalog care trec tot, primul devine modelul implicit (dacă nu ai ales tu unul), iar cel
+          care „gândește” cel mai puțin devine modelul de rezervă al agenților. Modelele noi, din afara
+          catalogului, apar ca „găsit automat” dar nu sunt alese singure: testul arată dacă un model
+          funcționează, nu cât de bine scrie pentru copii — asta rămâne decizia ta. Rulează singură
+          când rezultatele lipsesc, sunt mai vechi de o săptămână sau schimbi cheia.
         </>
       }
     >
@@ -111,8 +117,10 @@ export default function ModelFinder({ defaultModel, onUseAsDefault }: Props) {
         </button>
         {status?.running ? (
           <span className="hint">
-            Testez {status.done ?? 0} / {status.total ?? "?"}
-            {status.current?.length ? ` — acum: ${status.current.join(", ")}` : ""}
+            {status.total
+              ? `Testez ${status.done ?? 0} / ${status.total}` +
+                (status.current?.length ? ` — acum: ${status.current.join(", ")}` : "")
+              : "Iau lista de modele de la NVIDIA..."}
           </span>
         ) : status?.probed_at ? (
           <span className="hint">
@@ -134,8 +142,8 @@ export default function ModelFinder({ defaultModel, onUseAsDefault }: Props) {
                 <th>Model</th>
                 <th>Rezultat</th>
                 <th title="Timpul mediu pentru o întrebare de quiz">Durată</th>
-                <th title="Primul token, la testul de răspuns">Răspunde în</th>
-                <th>Tool calls</th>
+                <th title="Primul token, la testul de răspuns">Primul token</th>
+                <th title="Răspunde prin tool call forțat">Tools</th>
                 <th>Diacritice</th>
                 <th />
               </tr>
@@ -147,6 +155,7 @@ export default function ModelFinder({ defaultModel, onUseAsDefault }: Props) {
                   <tr key={row.id} className={`finder-${row.verdict}`}>
                     <td>
                       <code>{row.id}</code>
+                      <br />
                       {row.id === recommended.default && <span className="finder-badge">implicit recomandat</span>}
                       {row.id === recommended.fallback && <span className="finder-badge">rezervă agenți</span>}
                       {row.id === defaultModel && <span className="finder-badge finder-badge-own">ales de tine</span>}
