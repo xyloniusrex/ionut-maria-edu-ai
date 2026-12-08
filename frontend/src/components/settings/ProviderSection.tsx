@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { fetchModels, ModelInfo } from "../../api";
 import { SectionProps } from "./common";
 import { Row, SaveBar, Section, Select, useSaver } from "./controls";
+import ModelFinder from "./ModelFinder";
 
 /** Everything about reaching the model provider: the key, which model new
  * generations start on, and how long to wait on a silent one. */
@@ -10,17 +11,26 @@ export default function ProviderSection({ settings, onSave }: SectionProps) {
   const [apiKey, setApiKey] = useState("");
   const [defaultModel, setDefaultModel] = useState(settings.provider.default_model);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const [autoDefault, setAutoDefault] = useState("");
   const key = useSaver();
   const rest = useSaver();
 
   useEffect(() => {
     fetchModels()
-      .then((data) => setModels(data.models))
+      .then((data) => {
+        setModels(data.models);
+        setAutoDefault(data.probe.recommended.default);
+      })
       .catch(() => setModels([]));
   }, []);
 
   const modelOptions = [
-    { value: "", label: "Implicit din catalog (primul model responsiv)" },
+    {
+      value: "",
+      label: autoDefault
+        ? `Automat — găsit de căutarea de modele (acum: ${autoDefault})`
+        : "Automat — implicit din catalog",
+    },
     ...models.map((model) => ({
       value: model.id,
       label: model.responsive === false ? `${model.label} — nu răspunde` : model.label,
@@ -89,6 +99,14 @@ export default function ProviderSection({ settings, onSave }: SectionProps) {
           onSave={() => rest.run(() => onSave({ provider: { default_model: defaultModel } }), "Salvat.")}
         />
       </Section>
+
+      <ModelFinder
+        defaultModel={settings.provider.default_model}
+        onUseAsDefault={async (modelId) => {
+          await onSave({ provider: { default_model: modelId } });
+          setDefaultModel(modelId);
+        }}
+      />
     </>
   );
 }

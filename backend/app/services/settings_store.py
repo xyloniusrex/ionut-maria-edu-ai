@@ -344,13 +344,13 @@ def get_default_model() -> str:
 
 def fallback_model() -> str:
     """The model to use when nothing else specified one: the teacher's
-    saved default, else the catalog default. Imported lazily because
+    saved default, else the model finder's pick, else the catalog default. Imported lazily because
     `catalog` is a leaf module and this one is imported by almost
     everything — keeping the dependency inside the function keeps the
     import graph acyclic no matter what catalog grows into."""
-    from .catalog import DEFAULT_MODEL_ID
+    from .catalog import default_model_id
 
-    return get_default_model() or DEFAULT_MODEL_ID
+    return get_default_model() or default_model_id()
 
 
 # --- agents section -----------------------------------------------------

@@ -1951,3 +1951,84 @@ button.chip.chip-on {
   color: var(--text-dim);
   font-size: 0.9rem;
 }
+
+/* --- model finder (Setări → Model și conexiune) --- */
+.finder-table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+.finder-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.finder-table th,
+.finder-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  white-space: nowrap;
+}
+/* Model ids and verdict details wrap, so the table fits the settings
+   column and the "Folosește implicit" button stays on screen. */
+.finder-table td:nth-child(1) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 180px;
+}
+.finder-table td:nth-child(1) code {
+  font-size: 0.8rem;
+}
+.finder-table td:nth-child(2) {
+  white-space: normal;
+  min-width: 120px;
+}
+.finder-table td:last-child button {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+}
+.finder-table th {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.finder-detail {
+  font-size: 0.75rem;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.finder-badge {
+  display: inline-block;
+  margin: 4px 6px 0 0;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  border-radius: var(--radius);
+  font-size: 0.7rem;
+}
+.finder-badge-own {
+  border-color: var(--text-dim);
+  color: var(--text-dim);
+}
+.finder-verdict {
+  font-weight: 600;
+}
+.finder-verdict-works {
+  color: var(--ok);
+}
+.finder-verdict-flaky,
+.finder-verdict-thinks_too_long,
+.finder-verdict-busy {
+  color: #e0b341;
+}
+.finder-verdict-wrong_answer,
+.finder-verdict-broken_output,
+.finder-verdict-hangs,
+.finder-verdict-error {
+  color: var(--error);
+}
+.finder-verdict-unavailable,
+.finder-verdict-not_chat {
+  color: var(--text-dim);
+}

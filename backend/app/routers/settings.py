@@ -23,11 +23,11 @@ list operation on one record, which doesn't fit a shallow merge. See
 
 from typing import Dict, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 
 from .. import plugins, skills
-from ..services import agents, memories, pptx_theme, settings_store, shell_profile
+from ..services import agents, memories, model_finder, pptx_theme, settings_store, shell_profile
 from ..services import signature, style_options, subjects
 
 router = APIRouter()
@@ -147,10 +147,20 @@ def read_settings():
     return _snapshot()
 
 
+async def _probe_new_key() -> None:
+    """Runs on the event loop after the response (an async background
+    task), which `model_finder.start` needs to schedule its probe."""
+    model_finder.start()
+
+
 @router.post("/api/settings")
-def write_settings(body: SettingsUpdate):
+def write_settings(body: SettingsUpdate, background: BackgroundTasks):
     if body.provider:
         settings_store.update_section("provider", body.provider)
+        # A new key can see different models: its old measurements no
+        # longer apply (results are tied to the key), so measure again.
+        if body.provider.get("nvidia_api_key"):
+            background.add_task(_probe_new_key)
     if body.pedagogy:
         patch = {
             key: style_options.coerce_default(key, value) if style_options.is_default_key(key) else value

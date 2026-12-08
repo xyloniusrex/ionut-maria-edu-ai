@@ -231,6 +231,42 @@ interfață, fără să editezi codul.
 ⚠️ NVIDIA retrage și înlocuiește frecvent modelele găzduite — dacă un model
 începe să dea `410 Gone`, verifică lista live și înlocuiește-l în catalog.
 
+### Căutarea automată de modele
+
+Etichetele din catalog („răspunde”, „știe tool calls”) au fost măsurate de
+mână și se strică repede: la o re-verificare, trei din nouă se schimbaseră,
+inclusiv un model recomandat care începuse să nu mai răspundă deloc. Așa că
+aplicația **măsoară singură**, pe cheia ta (`services/model_finder.py`):
+
+1. ia lista live de la NVIDIA și sare peste ce nu e model de chat (embedding,
+   guard, CLIP...);
+2. pentru fiecare model rămas: îi trimite o întrebare scurtă și așteaptă primul
+   token (25s) — prinde modelele care țin conexiunea deschisă fără să trimită
+   nimic;
+3. apoi, de două ori, „munca reală în mic”: o întrebare de quiz în română, cu
+   promptul de sistem real al aplicației și bugetul real al agentului de
+   întrebare, verificată mecanic — a venit tool call-ul, are forma corectă,
+   răspunsul marcat la `7 + 5` chiar e 12, are diacritice, nu și-a consumat
+   bugetul gândind.
+
+Din modelele care trec tot, **modelul implicit** devine primul din catalog
+(dacă nu ai ales tu unul în Setări), iar **modelul de rezervă** al agenților
+devine cel marcat în catalog pentru asta (Nemotron 3 Ultra); doar dacă acela
+nu trece, rezerva devine modelul care „gândește” cel mai puțin. Un model care a
+picat la căutarea precedentă nu e promovat, chiar dacă de data asta trece: un
+model mic marca `7 + 5 = 11` și a fost ales o dată doar pentru că a nimerit
+răspunsul. Se recomandă doar modele din catalog
+(alese de un om pentru conținut școlar): testul arată dacă un model
+*funcționează*, nu cât de bine scrie pentru copii — la primul test, un model
+mic de **programare** câștiga doar pentru că era cel mai rapid. Modelele noi
+găsite apar în selector cu „găsit automat”, dar nu sunt alese singure.
+
+Căutarea rulează singură când rezultatele lipsesc, sunt mai vechi de o
+săptămână sau schimbi cheia, și oricând din **Setări → Model și conexiune →
+🔎 Caută modele acum** (durează 2-4 minute; tabelul arată ce a ieșit pentru
+fiecare model). Rezultatele stau în `backend/data/model_probe.json`. Pentru
+verificările offline: `docker compose exec backend python tests/model_finder.py`.
+
 ## Agenți și subagenți
 
 Un material nu mai e rezultatul unui singur apel către model. Un apel care
@@ -311,8 +347,9 @@ implicit din catalog: două secțiuni au consumat câte două încercări între
 asta.
 
 Deci: după reîncercările configurate, ultima încercare a unui subagent se face
-pe Nemotron 3 Ultra (măsurat ca fiind de încredere pentru apeluri scurte și
-structurate), iar un pas care a eșuat de două ori la rând pornește direct cu el
+pe modelul de rezervă — cel ales de [căutarea automată de
+modele](#căutarea-automată-de-modele), sau Nemotron 3 Ultra dacă nu s-a făcut
+încă nicio căutare — iar un pas care a eșuat de două ori la rând pornește direct cu el
 pentru următoarele 3 minute. Pașii făcuți așa sunt marcați cu ↺ în interfață —
 modelul ales de tine rămâne cel care scrie tot ce poate scrie, dar nu mai e
 singura opțiune. Se poate opri din Setări → Agenți.

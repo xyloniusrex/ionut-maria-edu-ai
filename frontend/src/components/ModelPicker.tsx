@@ -16,9 +16,13 @@ export default function ModelPicker({ value, onChange }: Props) {
       .then((res) => {
         setModels(res.models);
         if (!value && res.models.length > 0) {
+          // The server's `default` is the teacher's saved default model
+          // (Setări → Model), else the model finder's pick. This used to
+          // take the first list entry, so the saved default was ignored.
           // Never auto-select a model known not to answer: it would hang
-          // until the idle timeout and look like NVIDIA being unreachable.
-          const firstUsable = res.models.find((m) => m.responsive !== false) || res.models[0];
+          // with no timeout and look like NVIDIA being unreachable.
+          const preferred = res.models.find((m) => m.id === res.default && m.responsive !== false);
+          const firstUsable = preferred || res.models.find((m) => m.responsive !== false) || res.models[0];
           onChange(firstUsable.id);
         }
       })
@@ -38,6 +42,12 @@ export default function ModelPicker({ value, onChange }: Props) {
           </option>
         ))}
       </select>
+      {selected?.probe && selected.probe.verdict !== "works" && selected.responsive !== false && (
+        <p className="hint hint-error">
+          La căutarea automată de modele, acesta a ieșit „{selected.probe.verdict_label || selected.probe.verdict}”
+          {selected.probe.detail ? `: ${selected.probe.detail}` : ""}. Vezi Setări → Model și conexiune.
+        </p>
+      )}
       {selected?.responsive === false && (
         <p className="hint hint-error">
           La ultima verificare, acest model nu a răspuns deloc. Pentru că nu există niciun timeout de

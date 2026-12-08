@@ -54,7 +54,28 @@ MAIN = "main"
 # call it answered in seconds and never spiralled into hidden reasoning,
 # which the catalog default demonstrably does. Not the teacher's choice,
 # because this call's output is a spec, not content.
+#
+# This is now only the built-in answer: `structured_model()` prefers the
+# model finder's measured pick (services/model_finder.py), and roles
+# default to the `AUTO_STRUCTURED` sentinel so they follow it.
 STRUCTURED = "nvidia/nemotron-3-ultra-550b-a55b"
+
+# A role model meaning "whatever `structured_model()` says right now".
+AUTO_STRUCTURED = "structured"
+
+
+def structured_model() -> str:
+    """The model for structured roles and the fallback attempt: the most
+    predictable model the finder measured on this key, else `STRUCTURED`."""
+    from . import model_finder
+
+    return model_finder.recommended("fallback") or STRUCTURED
+
+# The ceiling for `call`'s budget growth after an attempt that spent its
+# whole budget thinking. Only reached by a call that already failed that
+# way twice; an ordinary call never asks for more than its role's own
+# max_tokens.
+MAX_GROWN_BUDGET = 16384
 
 
 class AgentError(RuntimeError):
@@ -197,7 +218,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="visual",
         skills=("prezentare",),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.2,
         default_max_tokens=2048,
     ),
@@ -211,7 +232,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="review",
         skills=("prezentare",),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.2,
         default_max_tokens=4096,
     ),
@@ -235,7 +256,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="review",
         skills=("lectie", "poveste"),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.3,
         default_max_tokens=3072,
     ),
@@ -261,7 +282,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="review",
         skills=("quiz",),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.1,
         default_max_tokens=2048,
     ),
@@ -274,7 +295,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="visual",
         skills=("lectie", "poveste"),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.2,
         default_max_tokens=2048,
     ),
@@ -287,7 +308,7 @@ ROLES: List[AgentRole] = [
         ),
         stage="visual",
         skills=("prezentare", "lectie", "poveste"),
-        default_model=STRUCTURED,
+        default_model=AUTO_STRUCTURED,
         default_temperature=0.3,
         default_max_tokens=3072,
     ),
@@ -355,6 +376,8 @@ def resolve(role_id: str, main_model: str = "") -> RoleConfig:
     stored = settings_store.get_agent_role(role_id)
 
     model = str(stored.get("model") or spec.default_model).strip()
+    if model == AUTO_STRUCTURED:
+        model = structured_model()
     if model in (MAIN, "", "auto"):
         model = (main_model or "").strip() or (
             spec.default_model if spec.default_model != MAIN else settings_store.fallback_model()
@@ -479,9 +502,16 @@ async def call(
     trace: Trace = NULL_TRACE,
     step: str = "",
     attempts: Optional[int] = None,
+    check: Optional[Callable[[str], None]] = None,
 ) -> str:
     """Runs one subagent call and returns its raw text (a forced tool
     call's JSON arguments, or the message content).
+
+    `check`, when given, is run on every non-empty answer inside the
+    retry loop and raises `ValueError` for one that cannot be used. Such
+    an answer is a failed attempt like an empty one — retried, then given
+    to the fallback model — instead of being returned as a success the
+    caller then has to quietly throw away.
 
     Raises `AgentError` — never anything else — when the call fails every
     attempt, so a caller can degrade that one unit of work without
@@ -503,14 +533,15 @@ async def call(
     # and five per-slide writers failing that way in a row is a visibly
     # poorer deck. The teacher's chosen model still writes everything it
     # can; it just stops being the only option.
-    use_fallback = attempts is None and pipeline["fallback_model"] and config.model != STRUCTURED
+    fallback_model = structured_model()
+    use_fallback = attempts is None and pipeline["fallback_model"] and config.model != fallback_model
     cold = use_fallback and _is_cold(role_id, config.model)
     if cold:
-        attempt_models = [STRUCTURED] * total_attempts
+        attempt_models = [fallback_model] * total_attempts
     else:
         attempt_models = [config.model] * total_attempts
         if use_fallback:
-            attempt_models.append(STRUCTURED)
+            attempt_models.append(fallback_model)
 
     trace.event(
         step,
@@ -525,6 +556,12 @@ async def call(
     )
     started = time.monotonic()
     last_error: Optional[Exception] = None
+    # Grows when an attempt comes back empty *because it hit the limit*:
+    # a reasoning model that spent the whole budget thinking will do so
+    # again with the same budget (measured: three identical empty
+    # attempts in a row), so retrying unchanged only burns time. Doubling
+    # gives the retry room to finish its thinking and still answer.
+    budget = config.max_tokens
 
     for attempt, attempt_model in enumerate(attempt_models):
         try:
@@ -544,10 +581,11 @@ async def call(
                 model=attempt_model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 temperature=config.temperature,
-                max_tokens=config.max_tokens,
+                max_tokens=budget,
                 **kwargs,
             )
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
             raw = (
                 message.tool_calls[0].function.arguments
                 if getattr(message, "tool_calls", None)
@@ -557,7 +595,13 @@ async def call(
                 # Same failure mode the main call retries for (see
                 # EMPTY_RESPONSE_ATTEMPTS in routers/generate.py): a
                 # reasoning model can spend its whole budget thinking.
+                if choice.finish_reason == "length":
+                    spent = budget
+                    budget = min(budget * 2, MAX_GROWN_BUDGET)
+                    raise AgentError(f"răspuns gol (toți cei {spent} tokeni s-au dus pe gândire)")
                 raise AgentError("răspuns gol")
+            if check is not None:
+                check(raw)
             _note_success(role_id, attempt_model)
             elapsed = round(time.monotonic() - started, 1)
             trace.event(
@@ -591,15 +635,30 @@ async def call(
     raise AgentError(f"{role_id}: {last_error}")
 
 
-async def call_json(role_id: str, system: str, user: str, **kwargs) -> dict:
+async def call_json(
+    role_id: str,
+    system: str,
+    user: str,
+    *,
+    validate: Optional[Callable[[dict], None]] = None,
+    **kwargs,
+) -> dict:
     """`call`, parsed as JSON. A model that wrapped its JSON in prose is
-    handled by `json_extract`; anything still unparseable is an
-    `AgentError` like any other failure of that call."""
-    raw = await call(role_id, system, user, **kwargs)
-    try:
-        return extract_json(raw)
-    except ValueError as exc:
-        raise AgentError(f"{role_id}: JSON invalid ({exc})") from exc
+    handled by `json_extract`. Unparseable JSON — and, with `validate`,
+    JSON the caller cannot use (`validate` raises `ValueError`) — is a
+    failed attempt inside `call`'s retry loop, so it is retried and only
+    reported "ok" once an answer actually passes."""
+
+    def check(raw: str) -> None:
+        try:
+            data = extract_json(raw)
+        except ValueError as exc:
+            raise AgentError(f"JSON invalid ({exc})") from exc
+        if validate is not None:
+            validate(data)
+
+    raw = await call(role_id, system, user, check=check, **kwargs)
+    return extract_json(raw)
 
 
 def main_call_config(skill_id: str, requested_model: str, fallback_temperature: float, fallback_max_tokens: int) -> dict:
@@ -664,6 +723,9 @@ def manifest() -> dict:
         "plan_role_by_skill": PLAN_ROLE_BY_SKILL,
         "model_choices": [
             {"value": MAIN, "label": "Modelul ales la generare"},
-            {"value": STRUCTURED, "label": "Nemotron 3 Ultra (recomandat pentru pași structurați)"},
+            {
+                "value": AUTO_STRUCTURED,
+                "label": f"Cel mai de încredere, găsit automat (acum: {structured_model()})",
+            },
         ],
     }
